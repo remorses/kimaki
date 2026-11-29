@@ -95,6 +95,10 @@ beforeAll(async () => {
         }),
         { id: 'woken-with-media', priority: 320, when: { latestUserTextRegex: '<session-finished[\\s\\S]*Took the screenshot' }, then: { parts: textParts('Here is the screenshot.') } },
         { id: 'user-steer', priority: 100, when: { latestUserTextIncludes: 'user-steer-marker' }, then: { parts: textParts('Steered job done.') } },
+        // A run the user started in a worker thread fails: the error wakes the coordinator.
+        // A content policy error is not retried by OpenCode, so the run fails at once.
+        { id: 'worker-fails', priority: 100, when: { latestUserTextIncludes: 'fail-marker' }, then: { parts: [{ type: 'error', error: { message: 'Request blocked by content filtering policy fail-error' } }] } },
+        { id: 'woken-by-failure', priority: 348, when: { latestUserTextRegex: '<session-finished[^>]*state="error"' }, then: { parts: textParts('The worker failed, continuing it.') } },
         { id: 'follow-up', priority: 100, when: { latestUserTextIncludes: 'follow-up-marker' }, then: { parts: textParts('Follow-up done.') } },
         { id: 'woken-by-follow-up', priority: 340, when: { latestUserTextRegex: '<session-finished[\\s\\S]*Follow-up done' }, then: { parts: textParts('The follow-up finished.') } },
         { id: 'fork', priority: 100, when: { latestUserTextIncludes: 'fork-marker' }, then: { parts: textParts('Fork job done.') } },
@@ -104,7 +108,7 @@ beforeAll(async () => {
         { id: 'btw', priority: 100, when: { latestUserTextIncludes: 'btw-marker' }, then: { parts: textParts('Side answer.') } },
         { id: 'side', priority: 100, when: { latestUserTextIncludes: 'side-marker' }, then: { parts: textParts('Side check done.') } },
         // The silent note of the side thread is in the history only when it arrived.
-        { id: 'recap-seen', priority: 200, when: { latestUserTextIncludes: 'recap-marker', rawPromptIncludes: 'Side check done.' }, then: { parts: textParts('A side thread finished meanwhile.') } },
+        { id: 'recap-seen', priority: 200, when: { latestUserTextIncludes: 'recap-marker', rawPromptIncludes: 'side-marker' }, then: { parts: textParts('A side thread finished meanwhile.') } },
         { id: 'recap-unseen', priority: 150, when: { latestUserTextIncludes: 'recap-marker' }, then: { parts: textParts('Nothing new.') } },
         { id: 'woken', priority: 300, when: { latestUserTextIncludes: '<session-finished' }, then: { parts: textParts('The worker finished the job.') } },
         { id: 'stale-wake', priority: 350, when: { latestUserTextIncludes: 'stale-wake-marker' }, then: { parts: textParts('Woke on the stale role text.') } },
@@ -300,22 +304,21 @@ test('a run the user prompts in a worker thread is a silent note; a follow-up th
   const workerFooters = (await discord.thread(worker.id).getMessages()).filter(isFooter).length
   await discord.thread(worker.id).user(TEST_USER_ID).sendMessage({ content: 'Also check the logs user-steer-marker' })
   await waitForFooter({ discord, threadId: worker.id, count: workerFooters + 1 })
-  const note = await waitFor({
-    label: 'silent note of the steered run',
+  const notes = await waitFor({
+    label: 'silent notes of the steered run',
     check: async () => {
       const inbox = await client.session.inbox.list({ sessionID: root })
-      const item = inbox.find((candidate) => candidate.type === 'synthetic' && candidate.payload.text.includes('Steered job done.'))
-      return item?.type === 'synthetic' ? item.payload.text : null
+      const texts = inbox.flatMap((item) => (item.type === 'synthetic' && item.payload.text.includes(worker.id) ? [item.payload.text] : []))
+      return texts.some((text) => text.startsWith('<session-finished')) ? texts : null
     },
   })
-  expect(usageless(note.replaceAll(worker.id, 'worker-thread').replace(/ses_\w+/g, 'ses_worker'))).toMatchInlineSnapshot(`
-    "<session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Worker task" context="N tokens" duration="Ns" wake="false">
-    <user-prompt username="tommy">
+  expect(notes.map((text) => usageless(text.replaceAll(worker.id, 'worker-thread').replace(/ses_\w+/g, 'ses_worker'))).join('\n\n')).toMatchInlineSnapshot(`
+    "<thread-prompt sessionID="ses_worker" threadID="worker-thread" title="Worker task" username="tommy" kind="steer">
+    The user sent this message directly in that worker thread, not to you. The worker handles it.
     Also check the logs user-steer-marker
-    </user-prompt>
-    Steered job done.
-    More: kimaki session read ses_worker
-    </session-finished>"
+    </thread-prompt>
+
+    <session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Worker task" context="N tokens" duration="Ns" wake="false" />"
   `)
   // Not woken: no new footer in the channel.
   for (let i = 0; i < 10; i++) {
@@ -332,6 +335,32 @@ test('a run the user prompts in a worker thread is a silent note; a follow-up th
     "-# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
     The follow-up finished.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+})
+
+test('a worker run that fails wakes the coordinator, even when the user prompted it', async () => {
+  const { discord, channelId } = twin
+  const root = bot.store.getState().roots[channelId]!
+  const worker = (await discord.channel(channelId).getThreads()).find((candidate) => candidate.name === 'Worker task')
+  if (!worker) throw new Error('no Worker task thread')
+  const before = (await discord.channel(channelId).getMessages()).filter(isFooter).length
+  await discord.thread(worker.id).user(TEST_USER_ID).sendMessage({ content: 'Break it fail-marker' })
+  await waitForFooter({ discord, threadId: channelId, count: before + 1 })
+  const text = await discord.channel(channelId).text()
+  expect(text.slice(text.lastIndexOf('-# *main', text.lastIndexOf('-# *main') - 1))).toMatchInlineSnapshot(`
+    "-# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    The worker failed, continuing it.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+  const client = await server.client()
+  const messages = await client.message.list({ sessionID: root, order: 'desc', limit: 20 })
+  const note = messages.data.find((message) => message.type === 'synthetic' && message.text.includes('state="error"'))
+  expect(note?.type === 'synthetic' && usageless(note.text.replaceAll(worker.id, 'worker-thread').replace(/ses_\w+/g, 'ses_worker'))).toMatchInlineSnapshot(`
+    "<session-finished sessionID="ses_worker" threadID="worker-thread" state="error" title="Worker task" context="N tokens" duration="Ns" wake="true">
+    Request blocked by content filtering policy fail-error
+    More: kimaki session read ses_worker
+    This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#worker-thread> once, only when they must act or the work cannot go on. Otherwise reply exactly IDLE.
+    </session-finished>"
   `)
 })
 

@@ -35,6 +35,7 @@ import {
   type PromptFile,
 } from './bot.ts'
 import { switchModel } from './commands/preference-commands.ts'
+import { noteThreadPrompt } from './coordinator.ts'
 import { ConfigError, DbError, DiscordError, OpenCodeError, OpenCodeUnavailableError } from './errors.ts'
 import { formatError, NOTIFY_MESSAGE_FLAGS } from './format-parts.ts'
 import { createLogger } from './logger.ts'
@@ -444,6 +445,10 @@ export async function dispatch(
     userId: author.id,
   })
   if (marked instanceof Error) return marked
+  // A person wrote in a worker thread: its coordinator learns about it now, without waking.
+  if (!sender && conversation.isThread() && route.kind !== 'new-session') {
+    void noteThreadPrompt(bot, { sessionId, threadId: conversation.id, threadName: conversation.name, text: routeText(route), username: author.username, kind: route.kind })
+  }
   switch (route.kind) {
     case 'btw':
       return forkBtw(bot, { source: conversation, text: route.text, author, messageId, files, agent: route.agent, parentSessionId, sender })
