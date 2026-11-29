@@ -11,7 +11,7 @@ import { wrapJsonSchema, type Goke } from 'goke'
 import { parseDuration } from '../duration.ts'
 import { OpenCodeError } from '../errors.ts'
 import { editorsForFile, loadFileEditEvents } from '../file-edit-log.ts'
-import { allMessages, allSessions, readSessionMarkdown, sessionEventsFile, syncTranscripts, transcriptsDir } from '../session-events.ts'
+import { allMessages, allSessions, readSessionMarkdown, sessionActivity, sessionEventsFile, syncTranscripts, transcriptsDir } from '../session-events.ts'
 import {
   action,
   DATA_DIR_HELP,
@@ -47,23 +47,23 @@ export function registerSessionQueryCommands(cli: Goke) {
       // By project ID, not directory: sessions in linked worktrees of the same clone belong to the project too.
       const location = directory ? await client.location.get({ location: { directory } }).catch((error: Error) => error) : undefined
       if (location instanceof Error) fail(location, errorCode)
-      const [sessions, active, forms, permissions] = await Promise.all([
+      const [sessions, forms, permissions] = await Promise.all([
         allSessions({ client, project: location?.project.id }),
-        client.session.active().catch((error: Error) => error),
         client.form.list().catch((error: Error) => error),
         client.permission.request.list().catch((error: Error) => error),
       ])
       if (sessions instanceof Error) fail(sessions, errorCode)
-      if (active instanceof Error) fail(active, errorCode)
       if (forms instanceof Error) fail(forms, errorCode)
       if (permissions instanceof Error) fail(permissions, errorCode)
       const waiting = new Set([...forms.data.map((form) => form.sessionID), ...permissions.data.map((permission) => permission.sessionID)])
       // an agent waiting for active sessions must not wait for itself
       const self = options.active ? process.env['OPENCODE_SESSION_ID'] : undefined
       const excluded = [...(options.exclude ?? []), ...(self ? [self] : [])]
+      const active = await sessionActivity({ client, sessions, excluded, signal: AbortSignal.timeout(30_000) })
+      if (active instanceof Error) fail(active, errorCode)
       const rows = sessions
-        .filter((session) => !excluded.includes(session.id) && (!options.active || session.id in active))
-        .map((session) => ({ ...session, status: waiting.has(session.id) ? 'waiting' : session.id in active ? 'busy' : 'idle' }))
+        .filter((session) => !excluded.includes(session.id) && (!options.active || active.has(session.id)))
+        .map((session) => ({ ...session, status: waiting.has(session.id) ? 'waiting' : active.has(session.id) ? 'busy' : 'idle' }))
       printRows({ json: options.json, rows, line: (row) => `${row.id} ${row.status} ${row.title ?? ''} tokens: ${row.tokens.input + row.tokens.output}` })
       if (options.active && rows.length === 0) process.exitCode = 1
     })

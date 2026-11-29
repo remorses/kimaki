@@ -378,6 +378,36 @@ export function allSessions({ client, project }: { client: OpenCodeClient; proje
   })
 }
 
+// Model-loop activity excludes background shells. Ownership comes from native metadata, not tool text.
+export async function sessionActivity({ client, sessions, signal, excluded = [] }: {
+  client: OpenCodeClient
+  sessions: readonly Session[]
+  signal: AbortSignal
+  excluded?: readonly string[]
+}) {
+  const locations = await client.debug.location.list({ signal }).catch((cause) => new OpenCodeError({ operation: 'debug.location.list', cause }))
+  if (locations instanceof Error) return locations
+  const result = await Promise.all([
+    client.session.active({ signal }),
+    // Shells belong to loaded location runtimes; historical sessions may point at deleted folders.
+    Promise.all(locations.map((location) =>
+      client.shell.list({ location }, { signal }),
+    )),
+  ]).catch((cause) => new OpenCodeError({ operation: 'read session activity', cause }))
+  if (result instanceof Error) return result
+  const [active, shells] = result
+  const parents = new Map(sessions.map((session) => [session.id, session.parentID]))
+  const busy = new Set<string>()
+  const owners = [...Object.keys(active), ...shells.flatMap((page) =>
+    page.data.flatMap((shell) => typeof shell.metadata['sessionID'] === 'string' ? [shell.metadata['sessionID']] : []),
+  )]
+  for (const owner of owners) {
+    if (!parents.has(owner) || excluded.includes(owner)) continue
+    for (let id: string | undefined = owner; id && !busy.has(id) && !excluded.includes(id); id = parents.get(id) ?? undefined) busy.add(id)
+  }
+  return busy
+}
+
 // Why `kimaki session wait` returned for a session. `idle`: no run was in progress
 // when the wait started. `running`: the timeout ended the wait first.
 export type WaitStatus = 'finished' | 'failed' | 'interrupted' | 'idle' | 'question' | 'permission' | 'running'
@@ -391,7 +421,7 @@ function eventStatus(event: V2Event): { sessionId: string; status: WaitStatus } 
   return null
 }
 
-// Waits until every session ended its run or paused for the user, on one event stream.
+// Waits for the requested trees, not just their model turns, on one event stream.
 // When `signal` ends the wait, the sessions not done yet get `running`.
 export async function waitForSessions({ client, sessionIds, signal }: { client: OpenCodeClient; sessionIds: readonly string[]; signal?: AbortSignal }): Promise<OpenCodeError | Map<string, WaitStatus>> {
   const statuses = new Map<string, WaitStatus>()
@@ -406,35 +436,76 @@ export async function waitForSessions({ client, sessionIds, signal }: { client: 
     const first = await iterator.next().catch((cause) => new OpenCodeError({ operation: 'event.subscribe', cause }))
     if (first instanceof Error) return first
     if (first.done || first.value.type !== 'server.connected') return new OpenCodeError({ operation: 'connect session wait stream' })
-    // Subscribed before hydrating, so no run can end unseen in between.
-    const consume = (async () => {
+    // Consume during snapshots so a terminal event cannot be mistaken for pre-existing idleness.
+    let changed = Promise.withResolvers<void>()
+    let streamError: OpenCodeError | null = null
+    const completed = new Set<string>()
+    const consume = async () => {
       while (!subscriptionSignal.aborted) {
         const next = await iterator.next().catch((cause) => new OpenCodeError({ operation: 'event.subscribe', cause }))
-        if (next instanceof Error) return next
-        if (next.done) return new OpenCodeError({ operation: 'session wait stream ended' })
+        if (next instanceof Error || next.done) {
+          streamError = next instanceof Error ? next : new OpenCodeError({ operation: 'session wait stream ended' })
+          changed.resolve()
+          return
+        }
         const ended = eventStatus(next.value)
-        if (ended) settle(ended.sessionId, ended.status)
-        if (done()) return
+        if (ended?.status === 'finished') completed.add(ended.sessionId)
+        if (ended && ended.status !== 'finished') settle(ended.sessionId, ended.status)
+        if (ended || ['shell.exited', 'shell.deleted', 'session.created'].includes(next.value.type)) changed.resolve()
       }
-      return new OpenCodeError({ operation: 'session wait cancelled' })
-    })()
-    const hydrated = await Promise.all([
-      client.session.active({ signal: subscriptionSignal }),
-      Promise.all(sessionIds.map((sessionID) => Promise.all([
-        client.session.form.list({ sessionID }, { signal: subscriptionSignal }),
-        client.permission.list({ sessionID }, { signal: subscriptionSignal }),
-      ]))),
-    ]).catch((cause) => new OpenCodeError({ operation: 'hydrate session wait', cause }))
-    if (hydrated instanceof Error) return hydrated
-    const [active, pending] = hydrated
-    for (const [index, sessionId] of sessionIds.entries()) {
-      const [forms, permissions] = pending[index] ?? [[], []]
-      if (forms.length > 0) settle(sessionId, 'question')
-      if (permissions.length > 0) settle(sessionId, 'permission')
-      if (!active[sessionId]) settle(sessionId, 'idle')
     }
-    if (done()) return
-    return consume
+    void consume()
+    const refresh = async (idle: 'idle' | 'finished') => {
+      const sessions = await Promise.all(sessionIds.map((sessionID) =>
+        client.session.get({ sessionID }, { signal: subscriptionSignal }),
+      )).catch((cause) => new OpenCodeError({ operation: 'get waited sessions', cause }))
+      if (sessions instanceof Error) return sessions
+      const seen = new Set(sessionIds)
+      for (const session of sessions) {
+        const children = await collectPages({
+          operation: 'list waited descendants',
+          page: (cursor) => client.session.list({ parentID: session.id, limit: 200, ...(cursor && { cursor }) }, { signal: subscriptionSignal }),
+        })
+        if (children instanceof Error) return children
+        for (const child of children) {
+          if (seen.has(child.id)) continue
+          seen.add(child.id)
+          sessions.push(child)
+        }
+      }
+      const parents = new Map(sessions.map((session) => [session.id, session.parentID]))
+      const roots = (id: string) => {
+        const ancestors = new Set<string>()
+        for (let current: string | undefined = id; current && !ancestors.has(current); current = parents.get(current) ?? undefined) ancestors.add(current)
+        return sessionIds.filter((root) => ancestors.has(root))
+      }
+      const active = await sessionActivity({ client, sessions, signal: subscriptionSignal })
+      if (active instanceof Error) return active
+      const pending = await Promise.all(sessions.map(async (session) => {
+        const [forms, permissions] = await Promise.all([
+          client.session.form.list({ sessionID: session.id }, { signal: subscriptionSignal }),
+          client.permission.list({ sessionID: session.id }, { signal: subscriptionSignal }),
+        ])
+        return { id: session.id, status: forms.length ? 'question' as const : permissions.length ? 'permission' as const : null }
+      })).catch((cause) => new OpenCodeError({ operation: 'hydrate session wait', cause }))
+      if (pending instanceof Error) return pending
+      for (const item of pending) {
+        if (item.status) for (const root of roots(item.id)) settle(root, item.status)
+      }
+      for (const sessionId of sessionIds) {
+        const outcome = sessions.find((session) => session.id === sessionId)?.outcome
+        if (!active.has(sessionId)) settle(sessionId, outcome === 'failed' ? 'failed' : outcome === 'interrupted' ? 'interrupted' : completed.has(sessionId) ? 'finished' : idle)
+      }
+    }
+    const hydrated = await refresh('idle')
+    if (hydrated instanceof Error) return hydrated
+    while (!done() && !subscriptionSignal.aborted) {
+      await changed.promise
+      if (streamError) return streamError
+      changed = Promise.withResolvers<void>()
+      const refreshed = await refresh('finished')
+      if (refreshed instanceof Error) return refreshed
+    }
   })()
   controller.abort()
   await iterator.return?.(undefined).catch(() => undefined)

@@ -6,6 +6,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { BotHandle } from './main.ts'
 import { scriptedTurn, seedProjectChannel, startOpencodeTestServer, startTestBot, startTwin, tempDataDir, waitForFooter, waitForSelectMenu, warmUp, type OpencodeTestServer, type TestTwin } from './test/harness.ts'
 import { abort, send } from './prompt.ts'
+import { waitForSessions } from './session-events.ts'
 
 const exec = promisify(execFile)
 const dataDir = tempDataDir()
@@ -89,4 +90,38 @@ test('session wait waits for many sessions and says a question paused one; activ
   expect(failure instanceof Error && failure.code).toBe(64)
   const aborted = await abort(bot, { threadId: first.threadId })
   if (aborted instanceof Error) throw aborted
+})
+
+test('idle model turns with descendant shells stay active until their own shells exit', async () => {
+  const client = await server.client()
+  const location = { directory: server.projectDirectory }
+  const parent = await client.session.create({ location })
+  const child = await client.session.create({ parentID: parent.id })
+  const grandchild = await client.session.create({ parentID: child.id })
+  const unrelated = await client.session.create({ location })
+  const deleted = path.join(server.root, 'deleted-location')
+  fs.mkdirSync(deleted)
+  await client.session.create({ location: { directory: deleted } })
+  await client.debug.location.evict({ location: { directory: deleted } })
+  fs.rmdirSync(deleted)
+  const command = `${JSON.stringify(process.execPath)} -e 'require("net").createServer().listen(0, "127.0.0.1")'`
+  const shells = await Promise.all([grandchild, unrelated].map((session) =>
+    client.shell.create({ location, command, metadata: { sessionID: session.id } }),
+  ))
+  try {
+    const waiting = await waitForSessions({ client, sessionIds: [parent.id, child.id], signal: AbortSignal.timeout(200) })
+    expect(waiting instanceof Map && [...waiting.values()]).toEqual(['running', 'running'])
+    const listed = JSON.parse((await cli(['session', 'list', '--all', '--active', '--json'])).stdout)
+    expect(listed.map((session: { id: string }) => session.id)).toEqual(expect.arrayContaining([parent.id, child.id, grandchild.id, unrelated.id]))
+    const finished = waitForSessions({ client, sessionIds: [parent.id], signal: AbortSignal.timeout(5_000) })
+    const excluded = JSON.parse((await cli(['session', 'list', '--all', '--active', '--exclude', grandchild.id, '--json'])).stdout)
+    expect(excluded.map((session: { id: string }) => session.id)).toEqual([unrelated.id])
+    await client.shell.remove({ location, id: shells[0]!.data.id })
+    const result = await finished
+    expect(result instanceof Map && result.get(parent.id)).toBe('finished')
+    const remaining = JSON.parse((await cli(['session', 'list', '--all', '--active', '--json'])).stdout)
+    expect(remaining.map((session: { id: string }) => session.id)).toEqual([unrelated.id])
+  } finally {
+    await Promise.all(shells.map((shell) => client.shell.remove({ location, id: shell.data.id }).catch(() => undefined)))
+  }
 })
