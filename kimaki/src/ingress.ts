@@ -423,6 +423,16 @@ export function createIngress() {
       await task().catch((error: Error) => logger.error(`ingress failed`, error))
     })
     chains.set(channelId, next)
+    void next.then(() => {
+      if (chains.get(channelId) === next) chains.delete(channelId)
+    })
+  }
+
+  // A thread can be visible before its first prompt and binding are ready.
+  function holdThread(bot: Bot, threadId: string) {
+    const ready = Promise.withResolvers<void>()
+    serialize({ bot, channelId: threadId, task: () => ready.promise })
+    return { [Symbol.dispose]: () => ready.resolve() }
   }
 
   function register(bot: Bot) {
@@ -471,5 +481,5 @@ export function createIngress() {
     serialize({ bot, channelId: message.channelId, task: () => handleMessage(bot, { message, statusMessage: status }) })
   }
 
-  return { register, retry }
+  return { register, retry, holdThread }
 }

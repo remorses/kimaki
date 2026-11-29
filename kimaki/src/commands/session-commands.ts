@@ -19,10 +19,10 @@ import {
   type StringSelectMenuInteraction,
 } from 'discord.js'
 
-import { oc, type Bot, type PromptFile } from '../bot.ts'
-import { ConfigError } from '../errors.ts'
+import { oc, sessionDirectory, type Bot, type PromptFile } from '../bot.ts'
+import { ConfigError, DiscordError } from '../errors.ts'
 import { asSubtext, selectRow, truncate } from '../format-parts.ts'
-import { authorOf, replyError, resolveTarget, respondChoices, type InteractionRoutes } from '../interaction-context.ts'
+import { authorOf, replyError, resolveProjectTarget, resolveTarget, respondChoices, type InteractionRoutes } from '../interaction-context.ts'
 import { fork, resume, startSession } from '../sessions.ts'
 import { stripTurnContext } from '../system-prompt.ts'
 import { resolveWorkingDirectory } from '../worktrees.ts'
@@ -59,27 +59,44 @@ export function parseFileList({ value, directory }: { value: string; directory: 
 }
 
 async function newSession(bot: Bot, interaction: ChatInputCommandInteraction) {
-  const target = await resolveTarget(bot, interaction.channelId)
+  const target = await resolveProjectTarget(bot, interaction.channelId)
   if (target instanceof Error) return replyError(interaction, target)
   const text = interaction.options.getString('prompt')?.trim() ?? ''
-  const files = parseFileList({ value: interaction.options.getString('files') ?? '', directory: target.directory })
-  if (files instanceof Error) return replyError(interaction, files)
-  if (!text && files.length > 0) return replyError(interaction, new ConfigError({ reason: 'Write a prompt to attach files' }))
+  const fileList = interaction.options.getString('files') ?? ''
+  if (!text && fileList.split(',').some((name) => name.trim())) return replyError(interaction, new ConfigError({ reason: 'Write a prompt to attach files' }))
   const agent = interaction.options.getString('agent')?.trim()
-  await interaction.deferReply()
+  // Discord can create the thread while the interaction acknowledgment is in flight.
+  let reply = interaction.deferReply()
+    .then(() => undefined)
+    .catch((cause) => new DiscordError({ operation: 'defer /new-session reply', cause }))
   // No prompt: the session waits in the thread for its first message.
   const started = await startSession(bot, {
     channelId: target.channelId,
-    directory: target.directory,
+    directory: target.projectDirectory,
     route: { kind: 'steer', text, ...(agent && { agent }) },
     author: authorOf(interaction),
     messageId: interaction.id,
     startMessageId: null,
-    files,
     run: Boolean(text),
+    onThreadCreated: (threadId) => {
+      reply = reply.then(async (deferred) => {
+        if (deferred instanceof Error) return deferred
+        const linked = await interaction.editReply({ content: asSubtext(`Created new thread <#${threadId}>`) })
+          .catch((cause) => new DiscordError({ operation: 'link the new thread', cause }))
+        if (linked instanceof Error) return linked
+      })
+    },
+    prepareInput: async () => {
+      const directory = target.sessionId ? await sessionDirectory(bot, target.sessionId) : target.projectDirectory
+      if (directory instanceof Error) return directory
+      const files = parseFileList({ value: fileList, directory })
+      if (files instanceof Error) return files
+      return { directory, files }
+    },
   })
+  const replied = await reply
   if (started instanceof Error) return replyError(interaction, started)
-  await interaction.editReply({ content: asSubtext(`Created new session in <#${started.threadId}>`) })
+  if (replied instanceof Error) return replyError(interaction, replied)
 }
 
 async function resumeCommand(bot: Bot, interaction: ChatInputCommandInteraction) {

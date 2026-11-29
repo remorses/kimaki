@@ -225,14 +225,13 @@ export function baseInstructions({
     [null, isCoordinator ? '' : dedent`
       ## updating the session title
 
-      Kimaki names new threads after the first prompt. If the title is still \`Kimaki session\` (a thread started without a prompt), rename it on the first turn.
-      A btw fork keeps the parent title, so rename it as its prompt asks.
-      Otherwise rename only when the scope or goal changed, with:
+      On your first task in a new Discord thread, use \`kimaki session title\` before starting the work. Set a short, specific title that describes the user's goal.
+      Replace placeholder titles like \`Kimaki session\`, raw prompts used as titles, and titles inherited by a btw fork.
 
-      kimaki session title 'Short title' --session ${sessionId}
+      kimaki session title 'Short title'
 
       Current Discord title is in \`<discord-user thread-name="..." />\`. Discord follows the OpenCode title.
-      Do not retitle every turn. Discord rate-limits thread renames.
+      After that, rename only if the scope or goal changes. Discord rate-limits thread renames.
       Keep titles short. No emoji. No btw: or Fork: prefixes.
     `],
     [null, dedent`

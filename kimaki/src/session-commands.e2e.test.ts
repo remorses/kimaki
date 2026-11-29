@@ -134,7 +134,7 @@ test('/new-session starts a thread with attached files and an agent', async () =
   await waitForFooter({ discord, threadId: thread.id })
   expect(hide(await discord.channel(channelId).text())).toMatchInlineSnapshot(`
     "--- from: assistant (TestBot)
-    -# Created new session in <#THREAD>"
+    -# Created new thread <#THREAD>"
   `)
   expect(await discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: assistant (TestBot)
@@ -148,30 +148,35 @@ test('/new-session starts a thread with attached files and an agent', async () =
   expect(await discord.channel(thread.id).getMemberIds()).toContain(TEST_USER_ID)
 })
 
-test('/new-session without a prompt waits for the first thread message', async () => {
-  const { discord, channelId } = twin
-  const user = discord.channel(channelId).user(TEST_USER_ID)
-  const client = await server.client()
-  const thread = await newThread(() =>
-    user.runSlashCommand({ name: 'new-session', options: [{ name: 'agent', type: 3, value: 'plan' }] }),
-  )
-  await waitFor({ label: 'ready note', check: async () => (await discord.thread(thread.id).text()).includes('Send a message') })
-  const sessionId = bot.store.getState().roots[thread.id]
-  if (!sessionId) throw new Error('thread has no session')
-  expect((await client.message.list({ sessionID: sessionId, order: 'asc', limit: 10 })).data).toEqual([])
-  await discord.thread(thread.id).user(TEST_USER_ID).sendMessage({ content: 'Go empty-marker' })
+test('/new-session opens a thread and accepts its first message while OpenCode is blocked', async () => {
+  const { discord } = twin
+  const origin = discord.thread((await sessionThread('Hello first-marker')).id)
+  const resumeOpenCode = server.pause()
+  const thread = await (async () => {
+    try {
+      const created = await newThread(() =>
+        origin.user(TEST_USER_ID).runSlashCommand({ name: 'new-session', options: [{ name: 'agent', type: 3, value: 'plan' }] }),
+      )
+      await waitFor({ label: 'new thread link', check: async () => (await origin.text()).includes(`<#${created.id}>`) })
+      await discord.thread(created.id).user(TEST_USER_ID).sendMessage({ content: 'Go empty-marker' })
+      return created
+    } finally {
+      resumeOpenCode()
+    }
+  })()
   await waitForFooter({ discord, threadId: thread.id })
   expect(await discord.thread(thread.id).text()).toMatchInlineSnapshot(`
-    "--- from: assistant (TestBot)
-    -# Send a message to start working.
-    --- from: user (tommy)
+    "--- from: user (tommy)
     Go empty-marker
     --- from: assistant (TestBot)
+    -# Send a message to start working.
     -# *using deterministic-provider/deterministic-v2 ⋅ plan*
     started on the first message
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ plan*"
   `)
   expect(thread.name).toBe('Kimaki session')
+  expect(server.model.requests.find(({ latestUserText }) => latestUserText.includes('Go empty-marker'))?.raw)
+    .toContain('On your first task in a new Discord thread, use `kimaki session title` before starting the work.')
 })
 
 test('/resume binds an existing session to a new thread and moves the binding', async () => {

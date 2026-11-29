@@ -394,7 +394,7 @@ export async function startSession(
     startMessageId = messageId,
     showInput = startMessageId === null,
     threadName: explicitName,
-    files = [],
+    files: requestedFiles = [],
     model: explicitModel,
     permissions,
     parentSessionId,
@@ -403,6 +403,8 @@ export async function startSession(
     worktree,
     baseBranch,
     run = true,
+    onThreadCreated,
+    prepareInput,
   }: {
     channelId: string
     directory: string
@@ -433,9 +435,10 @@ export async function startSession(
     baseBranch?: string
     // false: only set up the thread (/new-worktree, /new-session without a prompt), no first input.
     run?: boolean
+    onThreadCreated?: (threadId: string) => void
+    prepareInput?: () => Promise<Error | { directory: string; files: readonly PromptFile[] }>
   },
 ): Promise<Error | { threadId: string; sessionId: string }> {
-  if (run) logPrompt({ route, author, target: `new session in channel ${channelId}`, files })
   const defaults = await bot.db.query.channel_directories
     .findFirst({ where: { channel_id: channelId }, with: { channel_model: true, channel_agent: true, channel_worktree: true } })
     .catch((cause) => new DbError({ operation: 'read channel defaults', cause }))
@@ -462,26 +465,32 @@ export async function startSession(
     }
     return { channel, thread }
   })()
-  const setup = await (async () => {
+  const setup = (async () => {
+    const input = prepareInput ? await prepareInput() : { directory: requestedDirectory, files: requestedFiles }
+    if (input instanceof Error) return input
+    if (run) logPrompt({ route, author, target: `new session in channel ${channelId}`, files: input.files })
     const checkout = useWorktree
-      ? await createWorktree({ projectDirectory: defaults?.directory ?? requestedDirectory, dataDir: bot.dataDir, name: slug, baseBranch })
+      ? await createWorktree({ projectDirectory: defaults?.directory ?? input.directory, dataDir: bot.dataDir, name: slug, baseBranch })
       : null
     if (checkout instanceof Error) return checkout
-    const directory = checkout?.directory ?? requestedDirectory
+    const directory = checkout?.directory ?? input.directory
     const plugin = await bot.features.waitForPlugin(directory)
     if (plugin instanceof Error) return plugin
     const chosen = await agentAndModel(bot, { defaults, route, directory, explicitModel })
     if (chosen instanceof Error) return chosen
-    return { checkout, directory, ...chosen }
+    return { checkout, directory, files: input.files, ...chosen }
   })()
   const created = await creating
   if (created instanceof Error) return created
   const { channel, thread } = created
-  if (setup instanceof Error) {
+  using hold = bot.features.ingress.holdThread(bot, thread.id)
+  onThreadCreated?.(thread.id)
+  const initialized = await setup
+  if (initialized instanceof Error) {
     await thread.delete('session setup failed').catch(() => undefined)
-    return setup
+    return initialized
   }
-  const { checkout, directory, model, agent } = setup
+  const { checkout, directory, files, model, agent } = initialized
 
   const kimaki = {
     threadId: thread.id,

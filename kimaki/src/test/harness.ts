@@ -117,6 +117,7 @@ export type OpencodeTestServer = {
   // User skill folder (~/.agents/skills of the test HOME). It exists at start, so OpenCode watches it.
   skillsDirectory: string
   client: () => Promise<OpenCodeClient>
+  pause: () => () => void
   kill: () => Promise<void>
   start: () => Promise<void>
   stop: () => Promise<void>
@@ -247,6 +248,11 @@ export async function startOpencodeTestServer({
     projectDirectory,
     skillsDirectory,
     client,
+    pause: () => {
+      const child = current.child
+      if (!child?.kill('SIGSTOP')) throw new Error('Could not pause the OpenCode test server')
+      return () => { child.kill('SIGCONT') }
+    },
     kill,
     start,
     stop: async () => {

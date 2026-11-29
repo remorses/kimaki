@@ -63,7 +63,7 @@ export function authorOf(interaction: { user: { id: string; username: string } }
   return { id: interaction.user.id, username: interaction.user.username }
 }
 
-export async function resolveTarget(bot: Bot, channelId: string | null): Promise<Error | InteractionTarget> {
+export async function resolveProjectTarget(bot: Bot, channelId: string | null): Promise<Error | Omit<InteractionTarget, 'directory'>> {
   if (!channelId) return new ConfigError({ reason: 'This command can only be used in a channel' })
   const channel = await bot.discord.channels
     .fetch(channelId)
@@ -78,9 +78,15 @@ export async function resolveTarget(bot: Bot, channelId: string | null): Promise
   // A coordinator channel is the conversation of its root session. With coordinator mode off its binding is ignored, like in ingress.
   const conversation = thread ?? (channel?.type === ChannelType.GuildText && isCoordinatorChannel(bot, channel.id) && bot.store.getState().roots[channel.id] ? channel : null)
   const sessionId = conversation ? (bot.store.getState().roots[conversation.id] ?? null) : null
-  const directory = sessionId ? await sessionDirectory(bot, sessionId) : row.directory
+  return { channelId: projectChannelId, projectDirectory: row.directory, conversation, sessionId }
+}
+
+export async function resolveTarget(bot: Bot, channelId: string | null): Promise<Error | InteractionTarget> {
+  const target = await resolveProjectTarget(bot, channelId)
+  if (target instanceof Error) return target
+  const directory = target.sessionId ? await sessionDirectory(bot, target.sessionId) : target.projectDirectory
   if (directory instanceof Error) return directory
-  return { channelId: projectChannelId, directory, projectDirectory: row.directory, conversation, sessionId }
+  return { ...target, directory }
 }
 
 export type SessionTarget = InteractionTarget & { conversation: Conversation; sessionId: string }
