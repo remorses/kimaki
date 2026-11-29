@@ -74,6 +74,12 @@ export type Turn = {
   texted: boolean
 }
 
+// `kimaki buttons` and `kimaki sleep` tell the model if its answer reached Discord:
+// text it believes it wrote before the call is sometimes only reasoning (#256).
+export function turnTexted(view: ThreadView | undefined): boolean {
+  return view?.turn?.texted === true
+}
+
 export type Child = {
   agent: string
   description: string

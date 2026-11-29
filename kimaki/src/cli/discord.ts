@@ -17,20 +17,25 @@ function agentShell() {
   return { fromShell: Boolean(process.env['OPENCODE_SESSION_ID']), toolCall: process.env['KIMAKI_TOOL_CALL'] }
 }
 
-// The model reads this after `kimaki buttons`. Text planned before a tool call
-// is sometimes never written (#256), so it asks for a missing answer or explanation.
-const BUTTONS_SHOWN = dedent`
+// The model reads this after `kimaki buttons`. Text it believes it wrote before a
+// tool call is sometimes only reasoning (#256), so the bot says if any text was posted.
+function buttonsShown({ texted }: { texted: boolean }) {
+  const status = texted
+    ? 'Your text from this turn is shown in Discord above the buttons. If it does not answer the user and explain the buttons yet, write only what is missing now:'
+    : 'This turn has shown NO text in Discord yet: anything you wrote or planned before this command stayed in your reasoning and the user never saw it. Write your full answer now:'
+  return dedent`
 
-  Buttons shown in Discord.
+    Buttons shown in Discord.
 
-  The user cannot see tool calls, command outputs, your reasoning, or subagent and task results. They only see your text.
-  If this turn has no text yet that answers the user and explains the buttons, write it now:
-  - your answer to what the user asked, if anything
-  - what was done in this session, concisely, including any findings from tool or task outputs that the choice depends on
-  - what each button does and its tradeoffs
-  Be concise: a few short lines in plain sentences, no walls of text. Do not only repeat the button labels. Then stop and wait for the click.
+    The user cannot see tool calls, command outputs, your reasoning, or subagent and task results. They only see your text.
+    ${status}
+    - your answer to what the user asked, if anything
+    - what was done in this session, including any findings from tool or task outputs that the choice depends on
+    - what each button does and its tradeoffs
+    Keep it concise. Do not only repeat the button labels. Then stop and wait for the click.
 
-`
+  `
+}
 // buttons, upload-request
 export function registerAgentUiCommands(cli: Goke) {
   cli.command('buttons', 'Show 1-3 action buttons. Explain them in your text')
@@ -41,7 +46,7 @@ export function registerAgentUiCommands(cli: Goke) {
       const input = { ...targetOrEnv(options.session), buttons: options.button ?? [], ...agentShell() }
       const result = await callBot({ dataDir: dataDirOrDefault(options.dataDir), route: 'buttons', input })
       if (result instanceof Error) fail(result)
-      process.stdout.write(`${BUTTONS_SHOWN}\n`)
+      process.stdout.write(`${buttonsShown({ texted: result.data.texted })}\n`)
     })
 
   cli.command('upload-request', 'Ask for file uploads; waits up to 6 minutes. Shell timeout must be 10 minutes')

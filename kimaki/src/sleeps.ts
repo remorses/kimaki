@@ -16,6 +16,7 @@ import { asSubtext } from './format-parts.ts'
 import { createLogger } from './logger.ts'
 import { prompt } from './prompt.ts'
 import * as schema from './schema.ts'
+import { turnTexted } from './thread-reducer.ts'
 
 const logger = createLogger('TASK')
 
@@ -56,11 +57,14 @@ function utcLabel(time: number): string {
 }
 
 // What the agent reads after `kimaki sleep` (the V1 kimaki_sleep tool result).
-export function sleepOutput({ wakeAt, reason }: { wakeAt: number; reason: string | null }): string {
+// `texted`: the turn already posted model text, read from the thread view.
+export function sleepOutput({ wakeAt, reason, texted }: { wakeAt: number; reason: string | null; texted: boolean }): string {
   return [
     `Sleeping until ${utcLabel(wakeAt)}.${reason ? ` Reason: ${reason}.` : ''}`,
     'This result is not a wake. Do not continue the waited work. Do not run more commands.',
-    'If this turn has no text yet that answers the user, write your full answer now: text you only planned in your reasoning never reaches Discord. Then write one short line that you are waiting until that time, and stop.',
+    texted
+      ? 'Your text from this turn is shown in Discord. If it does not answer the user yet, write what is missing now. Then write one short line that you are waiting until that time, and stop.'
+      : 'This turn has shown NO text in Discord yet: anything you wrote or planned before this command stayed in your reasoning and the user never saw it. Write your full answer now, then one short line that you are waiting until that time, and stop.',
     'The real wake is a later message that starts with "Woke after sleeping until". Only then continue the wait reason.',
     'A new user message in this thread cancels the sleep. If you still need that later wake after answering, run kimaki sleep again with --until set to the same UTC time.',
     'When monitoring something slow (email replies, PR reviews), wait 2h or more and never post a status report on a wake where nothing changed.',
@@ -143,7 +147,8 @@ export async function createSleep(
   if (saved instanceof Error) return saved
   bot.eventLoop.dispatch(threadId, { type: 'kimaki.sleep' })
   logger.log(`session ${root} sleeps until ${new Date(wakeAt).toISOString()}`)
-  return { sessionId: root, threadId, wakeAt: new Date(wakeAt).toISOString(), output: sleepOutput({ wakeAt, reason: why }) }
+  const texted = turnTexted(bot.store.getState().threads[threadId])
+  return { sessionId: root, threadId, wakeAt: new Date(wakeAt).toISOString(), output: sleepOutput({ wakeAt, reason: why, texted }) }
 }
 
 // The session waits for a wake at most 45 minutes after its sleep started: the plugin

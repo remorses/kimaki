@@ -25,7 +25,7 @@ import { createTask, deleteTask, editTask, runTaskNow } from './scheduler.ts'
 import * as schema from './schema.ts'
 import { channelForDirectory, channelForSession, fork, resume, sessionCwd } from './sessions.ts'
 import { createSleep, sleepsWarm } from './sleeps.ts'
-import { conversationTyping, isBusy, workersTyping } from './thread-reducer.ts'
+import { conversationTyping, isBusy, turnTexted, workersTyping } from './thread-reducer.ts'
 import { worktreeName } from './worktrees.ts'
 
 type LockRoute<S extends z.ZodType, R> = {
@@ -433,7 +433,11 @@ export const lockRoutes = {
     run: async (bot, { buttons, threadId, ...input }, signal) => {
       const sessionId = sessionOf(bot, { ...input, threadId })
       if (sessionId instanceof Error) return sessionId
-      return bot.features.agentUi.request({ ...input, sessionId, content: { buttons }, signal })
+      const shown = await bot.features.agentUi.request({ ...input, sessionId, content: { buttons }, signal })
+      if (shown instanceof Error) return shown
+      const state = bot.store.getState()
+      const thread = state.sessionThreads[sessionId]
+      return { texted: turnTexted(thread ? state.threads[thread] : undefined) }
     },
   }),
   // Labels of buttons each session showed and the user did not click yet (`kimaki session wait`).
