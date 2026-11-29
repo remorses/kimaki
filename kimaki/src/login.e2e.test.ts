@@ -33,26 +33,26 @@ test('/login API key stores an OpenCode credential and makes its provider availa
       "Anthropic",
       "OpenAI",
       "Google",
-      "xAI",
+      "xAI (Grok)",
       "GitHub Copilot",
       "OpenRouter",
+      "Vercel AI Gateway",
       "OpenCode Console",
       "OpenCode Go",
       "DeepSeek",
-      "Mistral",
-      "Groq",
-      "Moonshot AI",
-      "Kimi For Coding (kimi.ai)",
+      "Tencent TokenHub",
       "Z.AI",
       "Z.AI Coding Plan",
       "MiniMax (minimax.io)",
+      "Moonshot AI",
+      "Kimi For Coding (kimi.ai)",
+      "Nvidia",
+      "Mistral",
+      "Groq",
       "Alibaba",
-      "Vercel AI Gateway",
       "Amazon Bedrock",
       "Vertex",
       "Azure",
-      "Cerebras",
-      "Ollama Cloud",
       "Next page → (2/10)",
     ]
   `)
@@ -137,4 +137,21 @@ test('/login OAuth code uses native attempts and can activate a stored credentia
   `)
   const info = await (await server.client()).integration.get({ integrationID: 'openai', location: { directory: server.projectDirectory } })
   expect(info.data.connections.some((connection) => connection.type === 'credential' && connection.method === 'oauth')).toBe(true)
+})
+
+test('/login Grok keeps the native subscription and API-key methods separate', async () => {
+  const { discord, channelId } = twin
+  const user = discord.channel(channelId).user(TEST_USER_ID)
+  await user.runSlashCommand({ name: 'login' })
+  const provider = await waitForSelectMenu({ discord, channelId, prefix: 'login_provider:' })
+  expect(provider.select.options).toContainEqual({ label: 'xAI (Grok)', value: 'xai' })
+  await user.selectMenu({ messageId: provider.message.id, customId: provider.select.custom_id, values: ['xai'] })
+  const method = await waitForSelectMenu({ discord, channelId, prefix: provider.select.custom_id.replace('login_provider:', 'login_method:') })
+  expect(method.message.content).toMatchInlineSnapshot(`"Connect xAI"`)
+  expect(method.select.options).toEqual([
+    { label: 'Manually enter API Key', value: 'key' },
+    { label: 'SuperGrok Subscription', value: 'oauth:device' },
+    { label: 'Activate Work', value: expect.stringMatching(/^credential:/) },
+    { label: 'Activate Old', value: expect.stringMatching(/^credential:/) },
+  ])
 })

@@ -34,7 +34,7 @@ import { handleTranscriptionKeyModal, TRANSCRIPTION_KEY_MODAL, transcriptionKeyM
 type LoginWizard = { userId: string; directory: string; provider: IntegrationInfo | null; expires: number; attempt?: string }
 
 const TTL = 10 * 60_000
-// Fills the whole first page of the provider select (SELECT_PAGE_SIZE), most popular first.
+// Fills the first page (SELECT_PAGE_SIZE): common logins, then high-usage model providers.
 const POPULAR = [
   'anthropic',
   'openai',
@@ -42,23 +42,23 @@ const POPULAR = [
   'xai',
   'github-copilot',
   'openrouter',
+  'vercel',
   'opencode',
   'opencode-go',
   'deepseek',
-  'mistral',
-  'groq',
-  'moonshotai',
-  'kimi-code-plan-global',
+  'tencent-tokenhub',
   'zai',
   'zai-coding-plan',
   'minimax',
+  'moonshotai',
+  'kimi-code-plan-global',
+  'nvidia',
+  'mistral',
+  'groq',
   'alibaba',
-  'vercel',
   'amazon-bedrock',
   'google-vertex',
   'azure',
-  'cerebras',
-  'ollama-cloud',
 ]
 
 function textModal({ customId, title, inputId, label }: { customId: string; title: string; inputId: string; label: string }) {
@@ -72,7 +72,7 @@ async function providers(bot: Bot, directory: string) {
   const rank = (key: string) => (POPULAR.includes(key) ? POPULAR.indexOf(key) : 100)
   return [...result.data]
     .sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name))
-    .map((provider) => ({ label: provider.name.slice(0, 100), value: provider.id }))
+    .map((provider) => ({ label: (provider.id === 'xai' ? 'xAI (Grok)' : provider.name).slice(0, 100), value: provider.id }))
 }
 
 function methods(provider: IntegrationInfo) {
