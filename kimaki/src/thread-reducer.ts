@@ -16,7 +16,7 @@
 //          never text, banner or footer
 //
 // busy = root execution running OR any child running (29.2 #3). Typing
-// follows busy; the footer waits until nothing runs.
+// follows busy; the footer closes the root answer and counts background work.
 
 import { ButtonStyle } from 'discord.js'
 import { produce, type Draft } from 'immer'
@@ -33,6 +33,7 @@ import type { Verbosity } from './db.ts'
 import {
   asSubtext,
   button,
+  contextPercent,
   executeCalls,
   formatExecuteFailures,
   buttonRow,
@@ -101,8 +102,7 @@ export type ToolCall = {
   subagent: { agent: string; description: string; background: boolean } | null
   // Code Mode `execute`: inner tool calls that already got a line.
   innerCalls: number
-  // A `shell` call with `background: true`: the label of its finished line.
-  backgroundShell: string | null
+  shell: { id: string | null; description: string } | null
 }
 
 export type ThreadView = {
@@ -156,7 +156,7 @@ export type Effect =
   // answers the waiting CLI call: the Discord URL of each file once posted, or why not.
   | { type: 'attachments'; files: readonly UploadFile[]; settle: (result: Error | string[]) => void }
   // The executor adds the git branch of `directory` and the defaults of `channelId` when it posts.
-  | { type: 'footer'; channelId: string; directory: string; durationMs: number; contextPercent: number | null; model: ModelRef; agent: string | null; notify: boolean }
+  | { type: 'footer'; channelId: string; directory: string; durationMs: number; contextTokens: number; contextLimit: number | null; model: ModelRef; agent: string | null; notify: boolean; backgroundShells: number; backgroundTasks: number }
   // Posts the messages in order; the first replies to `replyTo` when set. `echo`: holds user text, no mentions.
   | { type: 'show'; key: string; messages: readonly UiMessage[]; replyTo: string | null; notify: boolean; echo?: boolean }
   // Edits the messages `show` posted under `key` (by index; the last one covers the rest),
@@ -196,7 +196,7 @@ export type KimakiEvent =
   | { type: 'kimaki.replay'; messages: readonly SessionMessageInfo[]; note: string }
   // After a (re)connect: which sessions of the thread run, and what they wait on.
   // `directory`: the root session's location now, null when it could not be read.
-  | { type: 'kimaki.snapshot'; at: number; directory: string | null; activeSessionIds: readonly string[]; sessions: readonly SessionSnapshot[] }
+  | { type: 'kimaki.snapshot'; at: number; directory: string | null; activeSessionIds: readonly string[]; activeShellIds: readonly string[]; sessions: readonly SessionSnapshot[] }
 
 export type ThreadEvent = V2Event | KimakiEvent
 
@@ -335,11 +335,10 @@ function endCompaction(context: Context) {
   context.draft.compacted = false
 }
 
-function contextPercent({ tokens, model, prefs }: { tokens: number; model: ModelRef | null; prefs: Prefs }): number | null {
-  if (!model || tokens <= 0) return null
+function modelContextLimit({ model, prefs }: { model: ModelRef | null; prefs: Prefs }): number | null {
+  if (!model) return null
   const limit = prefs.models[`${model.providerID}/${model.id}`]?.context
-  if (!limit || limit <= 0) return null
-  return Math.round((tokens / limit) * 100)
+  return limit && limit > 0 ? limit : null
 }
 
 // The footer closing the answer of `turn` at `at`.
@@ -350,17 +349,18 @@ function emitFooter({ draft, prefs, emit, turn, at, notify }: Context & { turn: 
   if (draft.lastKind === null) return
   // A coordinator answer with only tool lines (it started a worker, then answered IDLE): its thread shows the work.
   if (draft.coordinator && !turn.texted) return
-  // A child still runs: the answer comes later.
-  if (Object.values(draft.children).some((child) => child.running)) return
   emit({
     type: 'footer',
     channelId: draft.channelId,
     directory: draft.directory,
     durationMs: at - turn.startedAt,
-    contextPercent: contextPercent({ tokens: turn.tokens, model: turn.model, prefs }),
+    contextTokens: turn.tokens,
+    contextLimit: modelContextLimit({ model: turn.model, prefs }),
     model: { ...turn.model },
     agent: turn.agent,
     notify,
+    backgroundShells: Object.keys(draft.shells).length,
+    backgroundTasks: Object.values(draft.children).filter((child) => child.running && child.background).length,
   })
 }
 
@@ -387,9 +387,9 @@ function applyOpencode({ draft, event, prefs, emit }: Context & { event: V2Event
   if (sessionId !== draft.sessionId && !child) return
   // Questions and permissions of subagents show in this thread too.
   const label = child?.agent ?? null
-  if (event.type === 'session.inbox.enqueued' && event.data.item.type === 'synthetic' && !child?.background) {
+  if (event.type === 'session.inbox.enqueued' && event.data.item.type === 'synthetic') {
     const metadata = event.data.item.payload.metadata ?? {}
-    return showShellFinished({ draft, prefs, emit, metadata, label })
+    return finishShell({ draft, prefs, emit, metadata, label, render: !child?.background })
   }
   switch (event.type) {
     case 'form.created':
@@ -446,7 +446,7 @@ function applyRoot(context: Context & { event: V2Event }) {
       draft.turn.tokens = tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
       if (draft.compacted) {
         const prompt = tokens.input + tokens.cache.read + tokens.cache.write
-        showCompacted(context, { tokens: prompt, percent: contextPercent({ tokens: prompt, model: draft.turn.model, prefs }) })
+        showCompacted(context, { tokens: prompt, percent: contextPercent({ tokens: prompt, limit: modelContextLimit({ model: draft.turn.model, prefs }) }) })
       }
       // The prompt only grows, so the cached prefix should too. A drop means the provider
       // re-read it: changed prefix, other model, or cache expired (TTL). The slack absorbs cache block rounding.
@@ -584,14 +584,14 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
   const { draft, event, prefs, label, render } = context
   switch (event.type) {
     case 'session.tool.input.started':
-      draft.tools[toolKey(event.data)] = { name: event.data.name, phase: 'input', subagent: null, innerCalls: 0, backgroundShell: null }
+      draft.tools[toolKey(event.data)] = { name: event.data.name, phase: 'input', subagent: null, innerCalls: 0, shell: null }
       return
     case 'session.tool.called': {
       const key = toolKey(event.data)
       const name = draft.tools[key]?.name ?? 'tool'
       const input = event.data.input
-      const backgroundShell = name === 'shell' && input['background'] === true ? stringInput(input, 'description') || stringInput(input, 'command') : null
-      const tool: ToolCall = { name, phase: 'called', subagent: null, innerCalls: 0, backgroundShell }
+      const shell = name === 'shell' ? { id: null, description: stringInput(input, 'description') || stringInput(input, 'command') } : null
+      const tool: ToolCall = { name, phase: 'called', subagent: null, innerCalls: 0, shell }
       if (name === 'subagent') {
         const reused = typeof input['sessionID'] === 'string' ? draft.children[input['sessionID']] : undefined
         const call = { agent: stringInput(input, 'agent'), description: stringInput(input, 'description'), background: input['background'] === true }
@@ -607,8 +607,8 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
       const tool = draft.tools[toolKey(event.data)]
       if (tool?.name === 'execute') return showInnerCalls({ ...context, tool, metadata: event.data.metadata })
       const shellId = event.data.metadata['shellID']
-      if (tool && tool.backgroundShell !== null && typeof shellId === 'string') {
-        draft.shells[shellId] = tool.backgroundShell
+      if (tool?.shell && typeof shellId === 'string') {
+        tool.shell.id = shellId
         return
       }
       const childId = event.data.metadata['sessionID']
@@ -622,6 +622,14 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
       const key = toolKey(event.data)
       const tool = draft.tools[key]
       const name = tool?.name ?? 'tool'
+      // OpenCode can detach a call even when its input did not request background mode.
+      if (event.type === 'session.tool.success' && event.data.metadata?.['status'] === 'running') {
+        const shell = tool?.shell
+        if (shell?.id) draft.shells[shell.id] = shell.description
+        const childId = event.data.metadata['sessionID']
+        const child = name === 'subagent' && typeof childId === 'string' ? draft.children[childId] : null
+        if (child) child.background = true
+      }
       if (tool?.name === 'execute') {
         // The final metadata has the full list: rows whose progress was missed, then failures.
         const { metadata } = event.data
@@ -657,17 +665,21 @@ function showInnerCalls({
 
 // OpenCode tells the agent a background shell ended with a synthetic inbox item.
 // Only background jobs carry `jobID`; user `!cmd` shells have their own lines.
-function showShellFinished({
+function finishShell({
   metadata,
   label,
+  render,
   ...context
-}: Context & { metadata: Readonly<Record<string, unknown>>; label: string | null }) {
+}: Context & { metadata: Readonly<Record<string, JsonValue>>; label: string | null; render: boolean }) {
   const { shellID, jobID, state, exit } = metadata
   // A <session-finished> note (coordinator.ts) shows nothing: the coordinator reports the outcome.
   if (metadata['source'] !== 'shell' || typeof shellID !== 'string' || typeof jobID !== 'string') return
-  const description = context.draft.shells[shellID] ?? null
+  // A quick shell can finish before its tool returns the background handoff.
+  const pending = Object.values(context.draft.tools).find((tool) => tool.shell?.id === shellID)
+  const description = context.draft.shells[shellID] ?? pending?.shell?.description ?? null
+  if (pending) pending.shell = null
   delete context.draft.shells[shellID]
-  if (context.prefs.verbosity === 'text') return
+  if (!render || context.prefs.verbosity === 'text') return
   toolLine(context, formatShellFinished({
     description,
     state: typeof state === 'string' ? state : null,
@@ -719,6 +731,10 @@ function applyKimaki({ draft, event, prefs, emit }: Context & { event: KimakiEve
       // Executions that started or ended while disconnected. Their footer is lost.
       const active = new Set(event.activeSessionIds)
       for (const [id, child] of Object.entries(draft.children)) child.running = active.has(id)
+      const activeShells = new Set(event.activeShellIds)
+      for (const id of Object.keys(draft.shells)) {
+        if (!activeShells.has(id)) delete draft.shells[id]
+      }
       if (!active.has(draft.sessionId)) draft.turn = null
       else draft.turn ??= newTurn(event.at)
       // Nothing runs: tool calls whose end was missed while disconnected are over.

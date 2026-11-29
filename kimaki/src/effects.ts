@@ -25,7 +25,7 @@ import {
   type SendableChannels,
 } from 'discord.js'
 
-import { DISCORD_MEDIA_URL, embedFlags, formatFooter, SILENT_MESSAGE_FLAGS, type UiMessage } from './format-parts.ts'
+import { DISCORD_MEDIA_URL, embedFlags, formatFooter, SILENT_MESSAGE_FLAGS, type ModelRef, type UiMessage } from './format-parts.ts'
 import { createLogger } from './logger.ts'
 import { echoPayloads } from './queue.ts'
 import { markdownPayloads, segmentPayloads, type DiscordPayload } from './markdown/components.ts'
@@ -36,6 +36,7 @@ import type { Effect, UploadFile } from './thread-reducer.ts'
 const logger = createLogger('EFFECTS')
 
 const TYPING_REFRESH_MS = 7_000
+const FOOTER_MODEL_TIMEOUT_MS = 2_000
 const execFileAsync = promisify(execFile)
 
 async function gitBranch(directory: string): Promise<string | null> {
@@ -65,21 +66,26 @@ function defaultBranch(directory: string): Promise<string | null> {
 
 // Project folder and default agent of a channel, read when a footer is posted. null: not a project channel.
 export type FooterDefaults = (channelId: string) => Promise<Error | null | { projectDirectory: string; defaultAgent: string | null }>
+type FooterModelLimit = (input: { directory: string; model: ModelRef; signal: AbortSignal }) => Promise<Error | number | null>
 
-async function footerText({ effect, footerDefaults }: { effect: Extract<Effect, { type: 'footer' }>; footerDefaults: FooterDefaults }): Promise<string> {
-  const { channelId, directory, durationMs, contextPercent, model, agent } = effect
-  const [branch, mainBranch, defaults] = await Promise.all([gitBranch(directory), defaultBranch(directory), footerDefaults(channelId)])
+async function footerText({ effect, footerDefaults, footerModelLimit }: { effect: Extract<Effect, { type: 'footer' }>; footerDefaults: FooterDefaults; footerModelLimit: FooterModelLimit }): Promise<string> {
+  const { channelId, directory, model, contextTokens, contextLimit } = effect
+  // An earlier catalog read may have failed or missed the model that ran this turn.
+  const [branch, mainBranch, defaults, limit] = await Promise.all([
+    gitBranch(directory),
+    defaultBranch(directory),
+    footerDefaults(channelId),
+    contextTokens > 0 && contextLimit === null ? footerModelLimit({ directory, model, signal: AbortSignal.timeout(FOOTER_MODEL_TIMEOUT_MS) }) : contextLimit,
+  ])
   if (defaults instanceof Error) logger.warn(`footer defaults of channel ${channelId} failed`, defaults)
+  if (limit instanceof Error) logger.warn(`footer model limit for ${model.providerID}/${model.id} failed`, limit)
   const known = defaults instanceof Error ? null : defaults
   return formatFooter({
-    directory,
+    ...effect,
+    contextLimit: limit instanceof Error ? null : limit,
     projectDirectory: known?.projectDirectory ?? null,
     branch,
     defaultBranch: mainBranch,
-    durationMs,
-    contextPercent,
-    model,
-    agent,
     defaultAgent: known?.defaultAgent ?? null,
   })
 }
@@ -187,7 +193,7 @@ function drop(effects: readonly Effect[]) {
 
 export type MarkViewed = (input: { sessionId: string; idle: number }) => Promise<Error | void>
 
-export function createEffectsRunner({ discord, markViewed, footerDefaults }: { discord: Client; markViewed: MarkViewed; footerDefaults: FooterDefaults }) {
+export function createEffectsRunner({ discord, markViewed, footerDefaults, footerModelLimit }: { discord: Client; markViewed: MarkViewed; footerDefaults: FooterDefaults; footerModelLimit: FooterModelLimit }) {
   const workers = new Map<string, ThreadWorker>()
   // After stop(): no more sends or typing, even from effects already queued.
   const lifecycle = { closed: false }
@@ -368,7 +374,7 @@ export function createEffectsRunner({ discord, markViewed, footerDefaults }: { d
         await runOne(threadId, effect)
         continue
       }
-      const text = effect.type === 'send' ? effect.text : await footerText({ effect, footerDefaults })
+      const text = effect.type === 'send' ? effect.text : await footerText({ effect, footerDefaults, footerModelLimit })
       const notify = effect.notify === true
       const echo = effect.type === 'send' && effect.echo === true
       const mentions = !echo

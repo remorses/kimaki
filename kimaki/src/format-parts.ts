@@ -149,36 +149,49 @@ export function formatAgentSwitched({ agent, previous }: { agent: string; previo
 
 // The folder, branch and agent only show when they differ from the defaults.
 // `projectDirectory` / `defaultBranch` / `defaultAgent`: null when unknown, then they show.
+export function contextPercent({ tokens, limit }: { tokens: number; limit: number | null }): number | null {
+  return tokens > 0 && limit !== null && limit > 0 ? Math.round((tokens / limit) * 100) : null
+}
+
 export function formatFooter({
   directory,
   projectDirectory,
   branch,
   defaultBranch,
   durationMs,
-  contextPercent,
+  contextTokens,
+  contextLimit,
   model,
   agent,
   defaultAgent,
+  backgroundShells,
+  backgroundTasks,
 }: {
   directory: string
   projectDirectory: string | null
   branch: string | null
   defaultBranch: string | null
   durationMs: number
-  contextPercent: number | null
+  contextTokens: number
+  contextLimit: number | null
   model: ModelRef | null
   agent: string | null
   defaultAgent: string | null
+  backgroundShells: number
+  backgroundTasks: number
 }): string {
   const inProject = projectDirectory !== null && path.resolve(directory) === path.resolve(projectDirectory)
   const variant = selectedVariant(model?.variant)
+  const percent = contextPercent({ tokens: contextTokens, limit: contextLimit })
   const parts = [
     inProject ? null : path.basename(directory),
     branch === defaultBranch ? null : branch,
     formatDuration(durationMs),
-    contextPercent === null ? null : `${contextPercent}%`,
+    percent === null ? null : `${percent}%`,
     model ? `${model.id}${variant ? `#${variant}` : ''}` : null,
     agent && agent.toLowerCase() !== defaultAgent?.toLowerCase() ? agent : null,
+    backgroundShells ? `${backgroundShells} bg shell${backgroundShells === 1 ? '' : 's'}` : null,
+    backgroundTasks ? `${backgroundTasks} bg task${backgroundTasks === 1 ? '' : 's'}` : null,
   ].filter((part): part is string => Boolean(part))
   return asSubtext(`*${parts.join(' ⋅ ')}*`)
 }

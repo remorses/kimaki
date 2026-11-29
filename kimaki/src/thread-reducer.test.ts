@@ -37,8 +37,11 @@ test('text-only turn: banner, text, typing, footer with context percent', () => 
       },
       {
         "agent": "build",
+        "backgroundShells": 0,
+        "backgroundTasks": 0,
         "channelId": "channel",
-        "contextPercent": 6,
+        "contextLimit": 400000,
+        "contextTokens": 25653,
         "directory": "/project",
         "durationMs": 17597,
         "model": {
@@ -233,8 +236,11 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
       },
       {
         "agent": "build",
+        "backgroundShells": 0,
+        "backgroundTasks": 0,
         "channelId": "channel",
-        "contextPercent": 6,
+        "contextLimit": 400000,
+        "contextTokens": 24969,
         "directory": "/project",
         "durationMs": 1387,
         "model": {
@@ -501,6 +507,7 @@ test('snapshot marks an item promoted while disconnected as started, without an 
   expect(view.inbox[0]?.acked).toBe(true)
   const snapshot = {
     type: 'kimaki.snapshot' as const,
+    activeShellIds: [],
     at: enqueued.created,
     directory: null,
     activeSessionIds: [view.sessionId],

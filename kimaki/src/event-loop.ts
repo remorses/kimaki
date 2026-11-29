@@ -321,6 +321,14 @@ export function createEventLoop({
     const activeIds = Object.keys(active)
     const targets = threadIds ?? [...new Set([...Object.keys(threads), ...activeIds.flatMap((id) => sessionThreads[id] ?? [])])]
     const at = Date.now()
+    const knownShells = targets.some((threadId) => Object.keys(threads[threadId]?.shells ?? {}).length > 0)
+    const activeShellIds = knownShells
+      ? await client.debug.location.list({ signal }).then(async (locations) => {
+        const pages = await Promise.all(locations.map((location) => client.shell.list({ location }, { signal })))
+        return pages.flatMap(({ data }) => data.flatMap((shell) => shell.status === 'running' ? [shell.id] : []))
+      }).catch((cause) => new OpenCodeError({ operation: 'sync running shells', cause }))
+      : []
+    if (activeShellIds instanceof Error) return activeShellIds
     const results = await Promise.all(
       targets.map(async (threadId): Promise<OpenCodeError | ThreadSnapshot | null> => {
         const root = roots[threadId]
@@ -344,6 +352,7 @@ export function createEventLoop({
           at,
           directory,
           activeSessionIds,
+          activeShellIds: activeShellIds.filter((id) => view?.shells[id] !== undefined),
           sessions: sessions.filter((session): session is SessionSnapshot => !(session instanceof Error)),
         }
         return { threadId, event }

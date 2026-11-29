@@ -158,6 +158,11 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
       if (result instanceof Error) return result
     },
     footerDefaults: (channelId) => channelDefaults({ db, opencode }, channelId),
+    footerModelLimit: async ({ directory, model, signal }) => {
+      const catalog = await oc({ opencode }, 'model.list', (client) => client.model.list({ location: { directory } }, { signal }))
+      if (catalog instanceof Error) return catalog
+      return catalog.data.find((candidate) => candidate.providerID === model.providerID && candidate.id === model.id)?.limit.context ?? null
+    },
   })
   cleanup.defer(() => effects.stop())
   const voiceCalls = createVoiceCalls({ opencodeConfigDir: options.opencodeConfigDir })

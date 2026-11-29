@@ -72,7 +72,7 @@ test('task-subagent: child tool lines labelled with the agent, no child text, fo
   `)
 })
 
-test('task-parallel: background children show start and end lines only, no footer while a child runs', () => {
+test('task-parallel: footer counts a running child after OpenCode detaches its call', () => {
   const { effects, view } = replay({ events: loadFixture('task-parallel.events.jsonl') })
   expect(effectLines(effects)).toMatchInlineSnapshot(`
     [
@@ -84,10 +84,9 @@ test('task-parallel: background children show start and end lines only, no foote
       "-# general finished: Count command TypeScript",
       "\\nBoth tasks are running. I’ll report the two results when they finish.",
       "\\n-# ┣ general **List repo folders**",
-      "-# ┣ general ⋅ shell _find . -maxdepth 1 -type d -not -name . -print \\| sed 's#^./##' \\| sort_",
       "\\n\`.ts\` files in \`cli/src/commands\`: 49  
     Top-level folders: waiting for the second result.",
-      "-# ┣ general ⋅ shell _find . -maxdepth 1 -type d -not -name . -print \\| sed 's#^./##' \\| sort_",
+      "-# *main ⋅ 10s ⋅ 6% ⋅ gpt-6-luna#low ⋅ 1 bg task*",
     ]
   `)
   expect({ busy: isBusy(view), children: view.children }).toMatchInlineSnapshot(`
@@ -96,7 +95,7 @@ test('task-parallel: background children show start and end lines only, no foote
       "children": {
         "ses_f0dfd7229ffemyliaApRoLQLQ3": {
           "agent": "general",
-          "background": false,
+          "background": true,
           "description": "List repo folders",
           "running": true,
         },
@@ -129,7 +128,7 @@ test('abort: no error line for the aborted tool, no footer, next turn is normal'
   `)
 })
 
-test('child found by the parentID walk after a restart still gets labelled tool lines', () => {
+test('a child found by the parentID walk can be counted without its tool progress events', () => {
   const events = loadFixture('task-parallel.events.jsonl')
   const children = events.filter((event) => event.type === 'session.created' && event.data.parentID)
   const child = children[children.length - 1]
@@ -141,12 +140,9 @@ test('child found by the parentID walk after a restart still gets labelled tool 
     return [event]
   })
   const { effects } = replay({ events: afterRestart })
-  expect(effectLines(effects).filter((line) => line.includes('general ⋅'))).toMatchInlineSnapshot(`
-    [
-      "-# ┣ general ⋅ shell _find . -maxdepth 1 -type d -not -name . -print \\| sed 's#^./##' \\| sort_",
-      "-# ┣ general ⋅ shell _find . -maxdepth 1 -type d -not -name . -print \\| sed 's#^./##' \\| sort_",
-    ]
-  `)
+  expect(effectLines(effects).find((line) => line.includes('bg task*'))).toMatchInlineSnapshot(
+    `"-# *main ⋅ 10s ⋅ 6% ⋅ gpt-6-luna#low ⋅ 1 bg task*"`,
+  )
 })
 
 test('parallel children created out of call order get the right label and mode', () => {
@@ -339,12 +335,12 @@ test('shell-background: background shell line even without side effects, finishe
       "-# ┣ shell _Run sleep 100 in background_ (background)",
       "\\nI started \`sleep 100\` in the background (shell ID \`sh_11a929cf5001mAukdL6rQFIbLg\`). It ends in about 100 seconds, and I get a notification when it does.",
       "[typing off]",
-      "-# *main ⋅ 4s ⋅ claude-opus-5-5#medium ⋅ opus*",
+      "-# *main ⋅ 4s ⋅ claude-opus-5-5#medium ⋅ opus ⋅ 1 bg shell*",
       "-# » **user:** is it still running",
       "[typing on]",
       "Yes, it is still running (PID 47861). I have not had the completion notification yet.",
       "[typing off]",
-      "-# *main ⋅ 5s ⋅ claude-opus-5-5#medium ⋅ opus*",
+      "-# *main ⋅ 5s ⋅ claude-opus-5-5#medium ⋅ opus ⋅ 1 bg shell*",
       "-# background shell finished: _Run sleep 100 in background_",
       "[typing on]",
       "\\nThe background \`sleep 100\` has finished. It printed no output.",
@@ -353,6 +349,14 @@ test('shell-background: background shell line even without side effects, finishe
     ]
   `)
   expect(end.shells).toMatchInlineSnapshot(`{}`)
+
+  // The finish notice can be lost while the bot is disconnected.
+  const reconnected = events.map((event): ThreadEvent => (
+    event.type === 'session.inbox.enqueued' && event.data.item.type === 'synthetic' && event.data.item.payload.metadata?.['source'] === 'shell'
+      ? { type: 'kimaki.snapshot', at: event.created, directory: null, activeSessionIds: [], activeShellIds: [], sessions: [] }
+      : event
+  ))
+  expect(effectLines(replay({ events: reconnected, view }).effects).filter((line) => line.startsWith('-# *main') && line.includes('bg shell'))).toHaveLength(2)
 })
 
 test('shell: user !cmd output while idle and while busy, synthetic items render nothing', () => {

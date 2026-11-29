@@ -33,7 +33,10 @@ let dataDir: string
 beforeAll(async () => {
   dataDir = tempDataDir()
   ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers, agents: { late: { description: 'Late agent', mode: 'primary' } } }), startTwin()])
+  const uncachedDirectory = path.join(server.projectDirectory, 'uncached')
+  fs.mkdirSync(uncachedDirectory)
   await seedProjectChannel({ dataDir, channelId: twin.channelId, guildId: twin.discord.guildId, directory: server.projectDirectory })
+  await seedProjectChannel({ dataDir, channelId: twin.quietChannelId, guildId: twin.discord.guildId, directory: uncachedDirectory })
   bot = await startTestBot({ dataDir, twin, server })
 })
 
@@ -73,6 +76,31 @@ test('agents loaded after startup get their slash commands', async () => {
     late reply
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ late*"
   `)
+})
+
+test('the footer shows context usage without a preloaded model catalog', async () => {
+  const { discord, quietChannelId: channelId } = twin
+  // A failed catalog load leaves the event loop without model metadata.
+  // Keep the real OpenCode connection available for the turn itself.
+  bot.eventLoop.onDisconnect()
+  try {
+    const content = 'No catalog late-marker'
+    await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content })
+    const thread = await discord.channel(channelId).waitForThread({ timeout: 8_000, predicate: (found) => found.name === content })
+    await waitForFooter({ discord, threadId: thread.id })
+    const text = await discord.thread(thread.id).text()
+    expect(text).toMatchInlineSnapshot(`
+      "--- from: user (tommy)
+      No catalog late-marker
+      --- from: assistant (TestBot)
+      -# *using deterministic-provider/deterministic-v2 ⋅ build*
+      late reply
+      -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    `)
+  } finally {
+    const result = await bot.eventLoop.onConnect({ client: await server.client(), reconnect: true, signal: AbortSignal.timeout(10_000) })
+    if (result instanceof Error) throw result
+  }
 })
 
 test('skill changes write only the changed command; the same catalog writes nothing', async () => {
