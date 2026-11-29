@@ -2,9 +2,9 @@
 // about it, so the coordinator always knows what happened in its project.
 //
 //   thread run ends ─▶ `kimaki send --wait` prompt, wait not over, target busy? ─▶ no note: the wait prints the answer
-//                  ├─▶ run prompt sent by a coordinator (`sender`)?      ─▶ note + wake that coordinator
-//                  ├─▶ run failed?                                       ─▶ note + wake the channel coordinator
-//                  └─▶ else (user steered, routine), channel coordinator? ─▶ one-line silent note (read at next prompt)
+//                  ├─▶ run prompt sent by a coordinator (`sender`)?      ─▶ answer + wake that coordinator
+//                  ├─▶ run failed?                                       ─▶ error + wake the channel coordinator
+//                  └─▶ else (user steered, routine), channel coordinator? ─▶ short note + wake (no answer)
 //
 //   user prompt in a thread ─▶ silent <thread-prompt> note right away, so the coordinator
 //                              knows every message the user sends to its workers
@@ -25,8 +25,8 @@ import { escapeAttribute } from './system-prompt.ts'
 
 const logger = createLogger('COORDINATOR')
 
-// A woken coordinator reads the whole answer; a silent note only says that the run ended,
-// so notes of runs it did not ask for stay small in its context.
+// The coordinator reads the whole answer of runs it prompted; runs it did not ask for
+// only say that they ended, so they stay small in its context.
 const WAKE_ANSWER_CHARS = 2_000
 const THREAD_PROMPT_CHARS = 1_000
 const RUN_PAGE_MESSAGES = 30
@@ -118,11 +118,9 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   // TODO: also note sessions on other machines (remote `kimaki send`, OpenCode workspaces).
   // Their bot cannot reach this OpenCode server: relay the note through a Discord envelope
   // in the coordinator channel, like remote-send.ts does for prompts.
-  // A run a coordinator prompted wakes it, and so does any run that failed: the work stopped
-  // and the coordinator may need to continue it. Other runs (the user steering the thread,
-  // routines) leave a silent note in the channel's coordinator.
+  // Every ended run wakes the coordinator. It gets the answer only of runs it prompted; a run
+  // the user steered in the thread or a routine started only says that it ended.
   const sentBy = sender?.sessionId ? await coordinatorOf(bot, sender.sessionId) : null
-  const wake = sentBy !== null || run.error !== null
   const target = sentBy ?? (isCoordinatorChannel(bot, channelId) ? bot.store.getState().roots[channelId] : undefined)
   if (!target || target === run.sessionId) return
   if (sender?.waitUntil !== undefined && Date.now() < sender.waitUntil && (await isWaiting(bot, target))) return
@@ -132,35 +130,37 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   // Context size and run length, so the coordinator knows when a follow-up would rewrite a big cache.
   const usage = sessionUsage(messages)
   const stats = usage ? ` context="${formatTokens(usage.contextTokens)} tokens"${usage.runMs === null ? '' : ` duration="${formatDuration(usage.runMs)}"`}` : ''
-  const open = `<session-finished sessionID="${run.sessionId}" threadID="${run.threadId}" state="${state}" title="${escapeAttribute(title)}"${routine}${stats} wake="${wake}"`
-  const text = wake
-    ? [
-        `${open}>`,
-        cut(run.error ?? finalAnswer(messages) ?? 'Finished without a text answer.', WAKE_ANSWER_CHARS),
-        `More: kimaki session read ${run.sessionId}`,
-        run.error
-          ? `This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#${run.threadId}> once, only when they must act or the work cannot go on. Otherwise reply exactly ${IDLE_REPLY}.`
-          : `The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#${run.threadId}> once. Otherwise reply exactly ${IDLE_REPLY}.`,
-        '</session-finished>',
-      ].join('\n')
-    : // A run the coordinator did not ask for: only that it ended. Its prompt already reached
-      // the coordinator as a <thread-prompt> note; the answer is one `kimaki session read` away.
-      `${open} />`
+  const prompted = sentBy !== null
+  const open = `<session-finished sessionID="${run.sessionId}" threadID="${run.threadId}" state="${state}" title="${escapeAttribute(title)}"${routine}${stats} prompt="${prompted ? 'yours' : 'other'}">`
+  const text = [
+    open,
+    // A run the coordinator did not ask for has no answer here: its prompt already reached the
+    // coordinator as a <thread-prompt> note, and the answer is one `kimaki session read` away.
+    ...(run.error ? [cut(run.error, WAKE_ANSWER_CHARS)] : prompted ? [cut(finalAnswer(messages) ?? 'Finished without a text answer.', WAKE_ANSWER_CHARS)] : []),
+    `More: kimaki session read ${run.sessionId}`,
+    run.error
+      ? `This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#${run.threadId}> once, only when they must act or the work cannot go on. Otherwise reply exactly ${IDLE_REPLY}.`
+      : prompted
+        ? `The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#${run.threadId}> once. Otherwise reply exactly ${IDLE_REPLY}.`
+        : `You did not prompt this run: the user saw its answer in the thread. Read the session only when it changes what you do next, for example a step you planned after it. Otherwise reply exactly ${IDLE_REPLY}.`,
+    '</session-finished>',
+  ].join('\n')
   const sent = await oc(bot, 'session.synthetic', (client) =>
     client.session.synthetic({
       sessionID: target,
       text,
       description: `${title} finished`,
-      metadata: { source: 'kimaki-session', sessionID: run.sessionId, threadID: run.threadId, title, state, wake },
-      resume: wake,
+      metadata: { source: 'kimaki-session', sessionID: run.sessionId, threadID: run.threadId, title, state, prompted },
+      resume: true,
     }),
   )
   if (sent instanceof Error) return logger.warn(`note of ${run.sessionId} to ${target}`, sent)
-  logger.log(`${wake ? 'woke' : 'noted'} coordinator ${target}: ${run.sessionId} ${state}`)
+  logger.log(`woke coordinator ${target}: ${run.sessionId} ${state}`)
 }
 
 // A person wrote to a worker thread directly (a reply, a steer, /queue, a voice message):
-// the coordinator gets the prompt as a silent note at once, read at its next run. Runs
+// the coordinator gets the prompt as a silent note at once (delivered at its next step, or
+// with the wake when the run ends). Runs
 // interrupted by the next message never end with a note, so this is the only record of them.
 export async function noteThreadPrompt(
   bot: Bot,

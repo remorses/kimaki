@@ -445,7 +445,7 @@ export async function dispatch(
     userId: author.id,
   })
   if (marked instanceof Error) return marked
-  // A person wrote in a worker thread: its coordinator learns about it now, without waking.
+  // A person wrote in a worker thread: its coordinator learns about it now, without waking (the run's end wakes it).
   if (!sender && conversation.isThread() && route.kind !== 'new-session') {
     void noteThreadPrompt(bot, { sessionId, threadId: conversation.id, threadName: conversation.name, text: routeText(route), username: author.username, kind: route.kind })
   }
