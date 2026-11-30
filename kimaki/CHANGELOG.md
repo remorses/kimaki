@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.9.0
+
+1. **The coordinator knows what you write in worker threads.** Each message you send directly in a worker thread reaches the coordinator at once as a silent `<thread-prompt>` note that names the thread and session. It does not make the coordinator reply, and steers that interrupt each other are no longer lost. Every finished or failed thread run now wakes the coordinator. Runs it did not start come with a short note and no answer, which keeps its context small: it reads the session when it needs the result, and continues the work after an error.
+
+2. **The footer shows background work that is still running.** When a turn ends while background shells or tasks run, the footer counts them. Counts of zero are left out. The context percent shows again when the bot's model catalog has no context limit for the model, because Kimaki asks OpenCode again before posting the footer:
+
+   ```
+   -# *fix-login ⋅ 2m 30s ⋅ 71% ⋅ claude-opus-4-6 ⋅ 2 bg shells ⋅ 1 bg task*
+   ```
+
+3. **`kimaki session wait` waits for background shells.** It keeps waiting while a session or one of its subagents has a running background shell, even after the model turn ends. `kimaki session list --active` also lists these sessions and their parents. Shell ownership comes from OpenCode, so unrelated work in the same folder does not block a wait.
+
+4. **Code Mode works in Discord.** OpenCode 2 agents can run many tools from one JavaScript script with `execute`. Kimaki now shows the whole script as one line with the `description` the agent writes, like a shell command, instead of one line per inner call:
+
+   ```
+   -# ┣ execute _Look up models and MCP resources_
+   ```
+
+   A failure line shows only when the script throws. `kimaki buttons` and `kimaki upload-request` also work from `tools.shell(...)` inside `execute`. Before, they failed with `No running shell call observed` after a 10 second wait.
+
+5. **`kimaki buttons` and `kimaki sleep` tell the agent if its answer reached Discord.** Some providers record text written before the command as hidden reasoning, so Discord showed only the buttons. Both commands now say whether the turn has shown any text, and ask for the full answer when it has not.
+
+6. **`/new-session` opens the thread at once.** Kimaki creates and links the Discord thread without waiting for OpenCode. Messages you send while the session starts are handled when it is ready. Agents also get a short, specific thread title with `kimaki session title`.
+
+7. **Grok is easier to find in `/login`.** It shows as **xAI (Grok)**, with the login methods OpenCode provides, including **SuperGrok Subscription** on OpenCode versions that support it. The first page of providers follows current OpenRouter usage rankings.
+
+8. **Agents reply with a neutral style.** The system prompt asks for concise, clear and direct answers whose length fits the request, instead of strict rules for the fewest words and 2-line paragraphs.
+
 ## 1.8.0
 
 Kimaki now requires **OpenCode 2.0.29 or later**.
