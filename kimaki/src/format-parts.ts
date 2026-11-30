@@ -374,6 +374,12 @@ export function executeCalls(metadata: Readonly<Record<string, unknown>> | undef
   return parsed.data.toolCalls.map((call) => ({ name: `execute.${call.tool}`, input: call.input ?? {} }))
 }
 
+// A shell call inside `execute` is running, e.g. `kimaki buttons` from `tools.shell`.
+export function executeShellRunning(metadata: Readonly<Record<string, unknown>> | undefined): boolean {
+  const parsed = ExecuteMetadata.safeParse(metadata)
+  return parsed.success && parsed.data.toolCalls.some((call) => call.tool === 'shell' && call.status === 'running')
+}
+
 // Failure lines once `execute` ends: one per failed inner call, then the code error.
 export function formatExecuteFailures({
   metadata,

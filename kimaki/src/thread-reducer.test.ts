@@ -4,7 +4,7 @@
 import type { JsonValue, V2Event } from '@opencode/client'
 import { expect, test } from 'vitest'
 
-import { emptyView, reduce, type ThreadEvent } from './thread-reducer.ts'
+import { emptyView, reduce, shellCallShown, type ThreadEvent } from './thread-reducer.ts'
 import { DEFAULT_PREFS, effectLines, loadFixture, replay, rootSessionId } from './test/replay.ts'
 
 test('text-only turn: banner, text, typing, footer with context percent', () => {
@@ -567,4 +567,35 @@ test('execute: final metadata shows inner calls whose progress was missed, then 
       "-#  ⨯  execute _Error: no such directory_",
     ]
   `)
+})
+
+// Regression: `kimaki buttons` run through Code Mode `tools.shell` timed out with
+// "No running shell call observed": inner calls share the execute call's ID.
+test('shellCallShown: a shell inside execute counts once its line is posted', () => {
+  const sessionID = 'ses_root'
+  const base = { created: 1_000 }
+  const durable = <V extends number>(version: V) => ({ aggregateID: sessionID, seq: 1, version })
+  const call = { sessionID, assistantMessageID: 'msg_a', id: 'call_1' }
+  const key = 'msg_a:call_1'
+  const read: JsonValue = { tool: 'read', status: 'completed', input: { path: 'a.md' } }
+  const shellRow = (status: string): JsonValue => ({ tool: 'shell', status, input: { command: 'kimaki buttons', description: 'Show choices', hasSideEffect: true } })
+  const progress = (id: string, toolCalls: JsonValue[]): V2Event => ({ ...base, id, type: 'session.tool.progress', data: { ...call, metadata: { toolCalls } } })
+  const called = replay({
+    view: emptyView({ sessionId: sessionID, channelId: 'channel', directory: '/project', isNew: false, coordinator: false }),
+    events: [
+      { ...base, durable: durable(1), id: 'evt_input', type: 'session.tool.input.started', data: { ...call, name: 'execute' } },
+      { ...base, durable: durable(1), id: 'evt_called', type: 'session.tool.called', data: { ...call, executed: false, input: { code: 'x', description: 'Ask the user' } } },
+      progress('evt_read', [read]),
+    ],
+  })
+  expect(shellCallShown(called.view, key)).toBe(false)
+  const running = replay({ view: called.view, events: [progress('evt_shell', [read, shellRow('running')])] })
+  expect(effectLines(running.effects)).toMatchInlineSnapshot(`
+    [
+      "-# ┣ execute.shell _kimaki buttons_",
+    ]
+  `)
+  expect(shellCallShown(running.view, key)).toBe(true)
+  const done = replay({ view: running.view, events: [progress('evt_done', [read, shellRow('completed')])] })
+  expect(shellCallShown(done.view, key)).toBe(false)
 })

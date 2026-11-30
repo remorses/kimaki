@@ -9,7 +9,7 @@ import { sessionDirectory, type Bot } from './bot.ts'
 import { ConfigError, DiscordError } from './errors.ts'
 import type { InteractionRoutes } from './interaction-context.ts'
 import { send } from './prompt.ts'
-import type { AgentButton, AgentPrompt, ThreadView } from './thread-reducer.ts'
+import { shellCallShown, type AgentButton, type AgentPrompt, type ThreadView } from './thread-reducer.ts'
 
 export function parseButton(value: string): ConfigError | AgentButton {
   const match = value.match(/:(white|blue|green|red)$/)
@@ -66,11 +66,7 @@ async function waitForShellCall(
   bot: Pick<Bot, 'store'>,
   { toolCall, signal }: { toolCall: string; signal: AbortSignal },
 ): Promise<ConfigError | void> {
-  const seen = () =>
-    Object.values(bot.store.getState().threads).some((view) => {
-      const tool = view.tools[toolCall]
-      return tool?.name === 'shell' && tool.phase === 'called'
-    })
+  const seen = () => Object.values(bot.store.getState().threads).some((view) => shellCallShown(view, toolCall))
   if (seen()) return
   return new Promise((resolve) => {
     const finish = (value?: ConfigError) => {

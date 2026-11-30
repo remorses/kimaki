@@ -35,6 +35,7 @@ import {
   button,
   contextPercent,
   executeCalls,
+  executeShellRunning,
   formatExecuteFailures,
   buttonRow,
   formatAgentSwitched,
@@ -102,6 +103,8 @@ export type ToolCall = {
   subagent: { agent: string; description: string; background: boolean } | null
   // Code Mode `execute`: inner tool calls that already got a line.
   innerCalls: number
+  // Code Mode `execute`: an inner shell call is running and got its line.
+  innerShell: boolean
   shell: { id: string | null; description: string } | null
 }
 
@@ -307,6 +310,13 @@ export function reduce({ view, event, prefs }: { view: ThreadView; event: Thread
 }
 
 type Context = { draft: Draft<ThreadView>; prefs: Prefs; emit: Emit }
+
+// `kimaki buttons` waits for the shell call it runs in (KIMAKI_TOOL_CALL) to get its
+// line. Code Mode inner calls share the `execute` call's ID, so that key is the execute.
+export function shellCallShown(view: ThreadView, toolCall: string): boolean {
+  const tool = view.tools[toolCall]
+  return tool?.phase === 'called' && (tool.name === 'shell' || tool.innerShell)
+}
 
 function toolKey(data: { assistantMessageID: string; id: string }): string {
   return `${data.assistantMessageID}:${data.id}`
@@ -584,14 +594,14 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
   const { draft, event, prefs, label, render } = context
   switch (event.type) {
     case 'session.tool.input.started':
-      draft.tools[toolKey(event.data)] = { name: event.data.name, phase: 'input', subagent: null, innerCalls: 0, shell: null }
+      draft.tools[toolKey(event.data)] = { name: event.data.name, phase: 'input', subagent: null, innerCalls: 0, innerShell: false, shell: null }
       return
     case 'session.tool.called': {
       const key = toolKey(event.data)
       const name = draft.tools[key]?.name ?? 'tool'
       const input = event.data.input
       const shell = name === 'shell' ? { id: null, description: stringInput(input, 'description') || stringInput(input, 'command') } : null
-      const tool: ToolCall = { name, phase: 'called', subagent: null, innerCalls: 0, shell }
+      const tool: ToolCall = { name, phase: 'called', subagent: null, innerCalls: 0, innerShell: false, shell }
       if (name === 'subagent') {
         const reused = typeof input['sessionID'] === 'string' ? draft.children[input['sessionID']] : undefined
         const call = { agent: stringInput(input, 'agent'), description: stringInput(input, 'description'), background: input['background'] === true }
@@ -657,6 +667,7 @@ function showInnerCalls({
 }: Context & { tool: Draft<ToolCall>; metadata: Readonly<Record<string, unknown>> | undefined; label: string | undefined; render: boolean }) {
   const calls = executeCalls(metadata).slice(tool.innerCalls)
   tool.innerCalls += calls.length
+  tool.innerShell = executeShellRunning(metadata)
   if (!render) return
   for (const call of calls) {
     if (isToolVisible(call, context.prefs.verbosity)) toolLine(context, formatToolLine(call, { label }))
