@@ -309,10 +309,17 @@ export function reduce({ view, event, prefs }: { view: ThreadView; event: Thread
 type Context = { draft: Draft<ThreadView>; prefs: Prefs; emit: Emit }
 
 // `kimaki buttons` waits for the shell call it runs in (KIMAKI_TOOL_CALL) to get its
-// line. Code Mode inner calls share the `execute` call's ID, and the execute line stands for them.
+// line. A Code Mode inner call has its own ID that no event carries: the `execute` line
+// in the same assistant message, with a shell running inside, stands for it.
+// TODO: match the execute call ID once OpenCode's execute.before carries the parent call
+// (core/src/codemode/tool.ts only provides it as the `Parent` service).
 export function shellCallShown(view: ThreadView, toolCall: string): boolean {
   const tool = view.tools[toolCall]
-  return tool?.phase === 'called' && (tool.name === 'shell' || tool.innerShell)
+  if (tool) return tool.phase === 'called' && (tool.name === 'shell' || tool.innerShell)
+  const separator = toolCall.indexOf(':')
+  if (separator < 0) return false
+  const message = toolCall.slice(0, separator + 1)
+  return Object.entries(view.tools).some(([key, call]) => key.startsWith(message) && call.phase === 'called' && call.innerShell)
 }
 
 function toolKey(data: { assistantMessageID: string; id: string }): string {

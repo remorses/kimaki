@@ -567,13 +567,13 @@ test('execute: one line like a shell call, inner calls hidden, code error shown'
 })
 
 // Regression: `kimaki buttons` run through Code Mode `tools.shell` timed out with
-// "No running shell call observed": inner calls share the execute call's ID.
+// "No running shell call observed": an inner call has its own ID (KIMAKI_TOOL_CALL), never seen in events.
 test('shellCallShown: a shell inside execute counts while it runs, with no line of its own', () => {
   const sessionID = 'ses_root'
   const base = { created: 1_000 }
   const durable = <V extends number>(version: V) => ({ aggregateID: sessionID, seq: 1, version })
   const call = { sessionID, assistantMessageID: 'msg_a', id: 'call_1' }
-  const key = 'msg_a:call_1'
+  const inner = 'msg_a:call_inner'
   const read: JsonValue = { tool: 'read', status: 'completed', input: { path: 'a.md' } }
   const shellRow = (status: string): JsonValue => ({ tool: 'shell', status, input: { command: 'kimaki buttons', description: 'Show choices', hasSideEffect: true } })
   const progress = (id: string, toolCalls: JsonValue[]): V2Event => ({ ...base, id, type: 'session.tool.progress', data: { ...call, metadata: { toolCalls } } })
@@ -585,10 +585,11 @@ test('shellCallShown: a shell inside execute counts while it runs, with no line 
       progress('evt_read', [read]),
     ],
   })
-  expect(shellCallShown(called.view, key)).toBe(false)
+  expect(shellCallShown(called.view, inner)).toBe(false)
   const running = replay({ view: called.view, events: [progress('evt_shell', [read, shellRow('running')])] })
   expect(effectLines(running.effects)).toMatchInlineSnapshot(`[]`)
-  expect(shellCallShown(running.view, key)).toBe(true)
+  expect(shellCallShown(running.view, inner)).toBe(true)
+  expect(shellCallShown(running.view, 'msg_b:call_inner')).toBe(false)
   const done = replay({ view: running.view, events: [progress('evt_done', [read, shellRow('completed')])] })
-  expect(shellCallShown(done.view, key)).toBe(false)
+  expect(shellCallShown(done.view, inner)).toBe(false)
 })
