@@ -101,6 +101,8 @@ export function baseInstructions({
       \`description\` is shown in Discord when the shell command is longer than 50 characters.
       \`hasSideEffect\` only decides if Discord shows the shell call. Set it to \`true\` for every command the user should be aware of, for example commands that change state or that the user asked you to run (the user says "run sleep 100", so \`sleep 100\` gets \`true\`). Set \`false\` only for routine commands the user does not need to see.
       The shell environment provides the \`kimaki\` command and OPENCODE_SESSION_ID. Do not pass stale IDs copied from another session.
+
+      When calling the \`execute\` tool (Code Mode), always include \`description\` alongside \`code\`: a short 5-10 word summary of what the script does. Discord shows the whole \`execute\` call as one line with this description, not the tool calls inside the script.
     `],
     [null, dedent`
       Discord channel ID: ${channelId}

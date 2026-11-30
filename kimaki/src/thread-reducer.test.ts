@@ -530,7 +530,7 @@ test('snapshot marks an item promoted while disconnected as started, without an 
   expect(reduce({ view: hydrated.view, event: snapshot, prefs: DEFAULT_PREFS }).effects).toEqual([])
 })
 
-test('execute: final metadata shows inner calls whose progress was missed, then failures', () => {
+test('execute: one line like a shell call, inner calls hidden, code error shown', () => {
   const events = loadFixture('abort.events.jsonl')
   const sessionID = rootSessionId(events)
   const view = emptyView({ sessionId: sessionID, channelId: 'channel', directory: '/project', isNew: false, coordinator: false })
@@ -561,9 +561,6 @@ test('execute: final metadata shows inner calls whose progress was missed, then 
   expect(effectLines(effects)).toMatchInlineSnapshot(`
     [
       "-# ┣ execute _Move to worktree_",
-      "-# ┣ execute.opencode.models _gpt_",
-      "-# ┣ execute.opencode.session\\_move _/wt_",
-      "-#  ⨯  execute.opencode.session\\_move _failed_",
       "-#  ⨯  execute _Error: no such directory_",
     ]
   `)
@@ -571,7 +568,7 @@ test('execute: final metadata shows inner calls whose progress was missed, then 
 
 // Regression: `kimaki buttons` run through Code Mode `tools.shell` timed out with
 // "No running shell call observed": inner calls share the execute call's ID.
-test('shellCallShown: a shell inside execute counts once its line is posted', () => {
+test('shellCallShown: a shell inside execute counts while it runs, with no line of its own', () => {
   const sessionID = 'ses_root'
   const base = { created: 1_000 }
   const durable = <V extends number>(version: V) => ({ aggregateID: sessionID, seq: 1, version })
@@ -590,11 +587,7 @@ test('shellCallShown: a shell inside execute counts once its line is posted', ()
   })
   expect(shellCallShown(called.view, key)).toBe(false)
   const running = replay({ view: called.view, events: [progress('evt_shell', [read, shellRow('running')])] })
-  expect(effectLines(running.effects)).toMatchInlineSnapshot(`
-    [
-      "-# ┣ execute.shell _kimaki buttons_",
-    ]
-  `)
+  expect(effectLines(running.effects)).toMatchInlineSnapshot(`[]`)
   expect(shellCallShown(running.view, key)).toBe(true)
   const done = replay({ view: running.view, events: [progress('evt_done', [read, shellRow('completed')])] })
   expect(shellCallShown(done.view, key)).toBe(false)

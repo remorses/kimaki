@@ -34,9 +34,8 @@ import {
   asSubtext,
   button,
   contextPercent,
-  executeCalls,
   executeShellRunning,
-  formatExecuteFailures,
+  formatExecuteError,
   buttonRow,
   formatAgentSwitched,
   formatBanner,
@@ -101,9 +100,7 @@ export type ToolCall = {
   phase: 'input' | 'called'
   // A subagent call whose child session is not linked yet.
   subagent: { agent: string; description: string; background: boolean } | null
-  // Code Mode `execute`: inner tool calls that already got a line.
-  innerCalls: number
-  // Code Mode `execute`: an inner shell call is running and got its line.
+  // Code Mode `execute`: an inner shell call is running.
   innerShell: boolean
   shell: { id: string | null; description: string } | null
 }
@@ -312,7 +309,7 @@ export function reduce({ view, event, prefs }: { view: ThreadView; event: Thread
 type Context = { draft: Draft<ThreadView>; prefs: Prefs; emit: Emit }
 
 // `kimaki buttons` waits for the shell call it runs in (KIMAKI_TOOL_CALL) to get its
-// line. Code Mode inner calls share the `execute` call's ID, so that key is the execute.
+// line. Code Mode inner calls share the `execute` call's ID, and the execute line stands for them.
 export function shellCallShown(view: ThreadView, toolCall: string): boolean {
   const tool = view.tools[toolCall]
   return tool?.phase === 'called' && (tool.name === 'shell' || tool.innerShell)
@@ -594,14 +591,14 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
   const { draft, event, prefs, label, render } = context
   switch (event.type) {
     case 'session.tool.input.started':
-      draft.tools[toolKey(event.data)] = { name: event.data.name, phase: 'input', subagent: null, innerCalls: 0, innerShell: false, shell: null }
+      draft.tools[toolKey(event.data)] = { name: event.data.name, phase: 'input', subagent: null, innerShell: false, shell: null }
       return
     case 'session.tool.called': {
       const key = toolKey(event.data)
       const name = draft.tools[key]?.name ?? 'tool'
       const input = event.data.input
       const shell = name === 'shell' ? { id: null, description: stringInput(input, 'description') || stringInput(input, 'command') } : null
-      const tool: ToolCall = { name, phase: 'called', subagent: null, innerCalls: 0, innerShell: false, shell }
+      const tool: ToolCall = { name, phase: 'called', subagent: null, innerShell: false, shell }
       if (name === 'subagent') {
         const reused = typeof input['sessionID'] === 'string' ? draft.children[input['sessionID']] : undefined
         const call = { agent: stringInput(input, 'agent'), description: stringInput(input, 'description'), background: input['background'] === true }
@@ -615,7 +612,10 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
     }
     case 'session.tool.progress': {
       const tool = draft.tools[toolKey(event.data)]
-      if (tool?.name === 'execute') return showInnerCalls({ ...context, tool, metadata: event.data.metadata })
+      if (tool?.name === 'execute') {
+        tool.innerShell = executeShellRunning(event.data.metadata)
+        return
+      }
       const shellId = event.data.metadata['shellID']
       if (tool?.shell && typeof shellId === 'string') {
         tool.shell.id = shellId
@@ -640,13 +640,9 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
         const child = name === 'subagent' && typeof childId === 'string' ? draft.children[childId] : null
         if (child) child.background = true
       }
-      if (tool?.name === 'execute') {
-        // The final metadata has the full list: rows whose progress was missed, then failures.
-        const { metadata } = event.data
-        showInnerCalls({ ...context, tool, metadata })
-        if (render && event.type === 'session.tool.success') {
-          for (const line of formatExecuteFailures({ metadata, content: event.data.content, label })) toolLine(context, line)
-        }
+      if (render && name === 'execute' && event.type === 'session.tool.success') {
+        const line = formatExecuteError({ metadata: event.data.metadata, content: event.data.content, label })
+        if (line) toolLine(context, line)
       }
       delete draft.tools[key]
       if (event.type === 'session.tool.success' || !render) return
@@ -654,23 +650,6 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
       toolLine(context, formatToolFailed({ name, message: event.data.error.message, label }))
       return
     }
-  }
-}
-
-// Each update carries the whole `toolCalls` list; post the calls that are new.
-function showInnerCalls({
-  tool,
-  metadata,
-  label,
-  render,
-  ...context
-}: Context & { tool: Draft<ToolCall>; metadata: Readonly<Record<string, unknown>> | undefined; label: string | undefined; render: boolean }) {
-  const calls = executeCalls(metadata).slice(tool.innerCalls)
-  tool.innerCalls += calls.length
-  tool.innerShell = executeShellRunning(metadata)
-  if (!render) return
-  for (const call of calls) {
-    if (isToolVisible(call, context.prefs.verbosity)) toolLine(context, formatToolLine(call, { label }))
   }
 }
 
@@ -782,12 +761,10 @@ export function replayEffects({
       if (part.type === 'text') return part.text.trim() ? [{ kind: 'text', text: part.text.trim() }] : []
       if (part.type !== 'tool' || part.state.status === 'streaming') return []
       const { input, metadata } = part.state
-      const isExecute = part.name === 'execute'
-      const lines = [{ name: part.name, input }, ...(isExecute ? executeCalls(metadata) : [])]
-        .filter((call) => isToolVisible(call, prefs.verbosity))
-        .map((call) => formatToolLine(call))
-      const failures = isExecute && part.state.status === 'completed' ? formatExecuteFailures({ metadata, content: part.state.content }) : []
-      return [...lines, ...failures].map((text): Block => ({ kind: 'tool', text }))
+      const call = { name: part.name, input }
+      const line = isToolVisible(call, prefs.verbosity) ? formatToolLine(call) : null
+      const error = part.name === 'execute' && part.state.status === 'completed' ? formatExecuteError({ metadata, content: part.state.content }) : null
+      return [line, error].flatMap((text): Block[] => (text ? [{ kind: 'tool', text }] : []))
     })
   })
   const kept = blocks.slice(-REPLAY_LIMIT)

@@ -170,7 +170,7 @@ test('shell and edit lines are shown, read is hidden at the default verbosity', 
   `)
 })
 
-test('Code Mode execute shows its description, then one line per inner tool call', async () => {
+test('Code Mode execute shows one line with its description, inner tool calls hidden', async () => {
   const thread = await runTurn({ channelId: twin.channelId, content: 'Run code execute-marker' })
   expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
@@ -178,15 +178,13 @@ test('Code Mode execute shows its description, then one line per inner tool call
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# ┣ execute _Look up models and MCP resources_
-    -# ┣ execute.opencode.models _deterministic_
-    -# ┣ execute.opencode.list\\_mcp\\_resources
 
     Found the models.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
 })
 
-test('Code Mode execute shows failed inner calls and the code error', async () => {
+test('Code Mode execute shows the code error, not the inner calls the script caught', async () => {
   const thread = await runTurn({ channelId: twin.channelId, content: 'Run code execute-error-marker' })
   expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
@@ -194,8 +192,6 @@ test('Code Mode execute shows failed inner calls and the code error', async () =
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# ┣ execute _Rename a missing session_
-    -# ┣ execute.opencode.session\\_rename _x_
-    -#  ⨯  execute.opencode.session\\_rename _failed_
     -#  ⨯  execute _Error: broken on purpose_
 
     The code failed.

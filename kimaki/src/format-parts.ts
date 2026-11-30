@@ -358,7 +358,8 @@ export function formatToolLine(call: ToolCall, { label }: { label?: string } = {
 // Code Mode `execute` runs tools inside its JS runtime. They never get tool
 // events: `metadata.toolCalls` lists them in start order, as `{ tool, status, input }`.
 // A row starts as `running` and changes status in place. A code error still
-// ends with session.tool.success, marked by `error: true`.
+// ends with session.tool.success, marked by `error: true`. Discord shows only
+// the `execute` line, like one shell call; inner calls get no lines.
 const ExecuteMetadata = z.object({
   toolCalls: z.array(z.object({
     tool: z.string(),
@@ -368,20 +369,14 @@ const ExecuteMetadata = z.object({
   error: z.literal(true).optional(),
 })
 
-export function executeCalls(metadata: Readonly<Record<string, unknown>> | undefined): ToolCall[] {
-  const parsed = ExecuteMetadata.safeParse(metadata)
-  if (!parsed.success) return []
-  return parsed.data.toolCalls.map((call) => ({ name: `execute.${call.tool}`, input: call.input ?? {} }))
-}
-
 // A shell call inside `execute` is running, e.g. `kimaki buttons` from `tools.shell`.
 export function executeShellRunning(metadata: Readonly<Record<string, unknown>> | undefined): boolean {
   const parsed = ExecuteMetadata.safeParse(metadata)
   return parsed.success && parsed.data.toolCalls.some((call) => call.tool === 'shell' && call.status === 'running')
 }
 
-// Failure lines once `execute` ends: one per failed inner call, then the code error.
-export function formatExecuteFailures({
+// The failure line when the script threw. Inner calls the script caught are not failures.
+export function formatExecuteError({
   metadata,
   content,
   label,
@@ -389,15 +384,11 @@ export function formatExecuteFailures({
   metadata: Readonly<Record<string, unknown>> | undefined
   content: ReadonlyArray<{ readonly type: 'text'; readonly text: string } | { readonly type: 'file' }> | undefined
   label?: string
-}): string[] {
+}): string | null {
   const parsed = ExecuteMetadata.safeParse(metadata)
-  if (!parsed.success) return []
-  const failed = parsed.data.toolCalls
-    .filter((call) => call.status === 'error')
-    .map((call) => formatToolFailed({ name: `execute.${call.tool}`, message: 'failed', label }))
-  if (!parsed.data.error) return failed
+  if (!parsed.success || !parsed.data.error) return null
   const message = (content ?? []).flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
-  return [...failed, formatToolFailed({ name: 'execute', message, label })]
+  return formatToolFailed({ name: 'execute', message, label })
 }
 
 export function formatToolFailed({ name, message, label }: { name: string; message: string; label?: string }): string {

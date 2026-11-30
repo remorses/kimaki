@@ -23,9 +23,10 @@ const calls: ToolCall[] = [
   { name: 'subagent', input: { agent: 'general', description: 'List repo folders', prompt: '...', background: true } },
   { name: 'webfetch', input: { url: 'https://kimaki.dev/docs', format: 'markdown' } },
   { name: 'skill', input: { id: 'zele' } },
-  { name: 'execute.opencode.read_mcp_resource', input: { server: 'docs', uri: 'file:///notes/a_long_resource_name_that_keeps_going_and_going.md' } },
+  { name: 'docs_read_resource', input: { server: 'docs', uri: 'file:///notes/a_long_resource_name_that_keeps_going_and_going.md' } },
   { name: 'linear_create_issue', input: { team: 'ENG', priority: 2, labels: ['bug'], body: null } },
-  { name: 'execute.opencode.list_mcp_resources', input: {} },
+  { name: 'docs_list_resources', input: {} },
+  { name: 'execute', input: { code: 'await tools.read({ path: "a.md" })', description: 'Read the notes' } },
   { name: 'question', input: { questions: [] } },
   { name: 'kimaki_sleep', input: { duration: '2h' } },
 ]
@@ -105,7 +106,7 @@ test('tool lines and visibility per verbosity', () => {
         "tools": true,
       },
       {
-        "line": "-# ┣ execute.opencode.read\\_mcp\\_resource (server: docs, uri: file:///notes/a\\_long\\_resource\\_name\\_that\\_keeps\\_goi…)",
+        "line": "-# ┣ docs\\_read\\_resource (server: docs, uri: file:///notes/a\\_long\\_resource\\_name\\_that\\_keeps\\_goi…)",
         "text": false,
         "tools": true,
       },
@@ -115,7 +116,12 @@ test('tool lines and visibility per verbosity', () => {
         "tools": true,
       },
       {
-        "line": "-# ┣ execute.opencode.list\\_mcp\\_resources",
+        "line": "-# ┣ docs\\_list\\_resources",
+        "text": false,
+        "tools": true,
+      },
+      {
+        "line": "-# ┣ execute _Read the notes_",
         "text": false,
         "tools": true,
       },
