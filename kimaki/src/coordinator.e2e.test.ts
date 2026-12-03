@@ -129,6 +129,23 @@ beforeAll(async () => {
         { id: 'recap-seen', priority: 200, when: { latestUserTextIncludes: 'recap-marker', rawPromptIncludes: 'side-marker' }, then: { parts: textParts('A side thread finished meanwhile.') } },
         { id: 'recap-unseen', priority: 150, when: { latestUserTextIncludes: 'recap-marker' }, then: { parts: textParts('Nothing new.') } },
         { id: 'woken', priority: 300, when: { latestUserTextIncludes: '<session-finished' }, then: { parts: textParts('The worker finished the job.') } },
+        // A thread the user follows: its answer is already in front of them, the coordinator stays quiet.
+        { id: 'followed-job', priority: 100, when: { latestUserTextIncludes: 'followed-job-marker' }, then: { parts: textParts('Followed job done.') } },
+        { id: 'woken-followed', priority: 360, when: { latestUserTextRegex: '<session-finished[\\s\\S]*Followed job done[\\s\\S]*<shown-to-user' }, then: { parts: textParts('IDLE') } },
+        // `kimaki send --wait` for a thread the user follows: the output carries <shown-to-user>.
+        ...scriptedTurn({
+          marker: 'followed-wait-marker',
+          steps: [{
+            id: 'call-send-followed-wait',
+            tool: 'shell',
+            input: {
+              command: `kimaki send --channel ${twin.channelId} --name 'Followed waited task' --prompt 'followed-job-marker quick one' --user '${TEST_USER_ID}' --parent-session "$OPENCODE_SESSION_ID" --wait`,
+              description: 'Run a followed worker and wait',
+              hasSideEffect: true,
+            },
+          }],
+          finalText: 'IDLE',
+        }),
         { id: 'stale-wake', priority: 350, when: { latestUserTextIncludes: 'stale-wake-marker' }, then: { parts: textParts('Woke on the stale role text.') } },
       ],
   })
@@ -319,6 +336,68 @@ test('session read lists the Discord URL of a file a worker uploaded; its note d
   `)
 })
 
+test('a worker the user follows (--user): its answer comes with <shown-to-user> in the note and the --wait output, and the coordinator posts nothing', async () => {
+  const { discord, channelId } = twin
+  const root = bot.store.getState().roots[channelId]!
+  const client = await server.client()
+  const footers = () => discord.channel(channelId).getMessages().then((messages) => messages.filter(isFooter).length)
+  const before = await footers()
+  // The newest <session-finished> note of a thread, once the coordinator has `count` of them and finished its wake.
+  const settledNote = (threadId: string, count: number) =>
+    waitFor({
+      label: `note ${count} of ${threadId}`,
+      check: async () => {
+        const messages = await client.message.list({ sessionID: root, order: 'desc', limit: 30 })
+        const notes = messages.data.flatMap((message) => (message.type === 'synthetic' && message.text.startsWith('<session-finished') && message.text.includes(threadId) ? [message.text] : []))
+        if (notes.length < count || root in (await client.session.active())) return null
+        return usageless(notes[0]!.replaceAll(threadId, 'worker-thread').replace(/ses_\w+/g, 'ses_worker'))
+      },
+    })
+
+  // What the coordinator runs: kimaki send --channel ... --user <id> --parent-session ...
+  const started = await send(bot, { channelId, name: 'Followed task', prompt: 'followed-job-marker review it', user: [TEST_USER_ID], parentSessionId: root, senderSessionId: root })
+  if (started instanceof Error) throw started
+  await waitForFooter({ discord, threadId: started.threadId })
+  expect(await discord.thread(started.threadId).text()).toMatchInlineSnapshot(`
+    "--- from: assistant (TestBot)
+    -# » **CLI:** followed-job-marker review it
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    Followed job done.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+  expect(await settledNote(started.threadId, 1)).toMatchInlineSnapshot(`
+    "<session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Followed task" context="N tokens" duration="Ns" prompt="yours">
+    Followed job done.
+    More: kimaki session read ses_worker
+    <shown-to-user threadID="worker-thread">
+    The user follows this thread in Discord and already read this answer there. Do not repeat or summarize it in your reply. Link the thread <#worker-thread> instead, and only when you have something new to add.
+    </shown-to-user>
+    Check it against the goal and start the next step when it is not reached. Otherwise reply exactly IDLE.
+    </session-finished>"
+  `)
+
+  // Screenshot task started without --user; a follow-up that adds the user makes it followed too.
+  const screenshot = (await discord.channel(channelId).getThreads()).find((candidate) => candidate.name === 'Screenshot task')
+  if (!screenshot) throw new Error('no Screenshot task thread')
+  const followUp = await send(bot, { threadId: screenshot.id, prompt: 'followed-job-marker check it again', user: [TEST_USER_ID], senderSessionId: root })
+  if (followUp instanceof Error) throw followUp
+  expect(await settledNote(screenshot.id, 2)).toContain(`<shown-to-user threadID="worker-thread">`)
+  // Both wakes answered IDLE: nothing new in the channel.
+  expect(await footers()).toBe(before)
+
+  // A followed worker answered within `kimaki send --wait`: no note, the command output says the user saw it.
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Quick check followed-wait-marker' })
+  const waited = await waitFor({
+    label: 'wait output to the model',
+    check: async () => server.model.requests.find((request) => request.raw.includes('Run a followed worker and wait') && request.raw.includes('finished its run')) ?? null,
+  })
+  const output = waited.raw.slice(waited.raw.lastIndexOf('finished its run'))
+  expect(output).toContain('Followed job done.')
+  expect(output).toContain('<shown-to-user threadID=')
+  await waitFor({ label: 'coordinator idle', check: async () => (root in (await client.session.active()) ? null : true) })
+  expect(await footers()).toBe(before)
+})
+
 test('a run the user prompts in a worker thread: a silent prompt note, then a short wake answered IDLE; a follow-up the coordinator sends wakes it with the answer', async () => {
   const { discord, channelId } = twin
   const root = bot.store.getState().roots[channelId]!
@@ -372,6 +451,10 @@ test('a run the user prompts in a worker thread: a silent prompt note, then a sh
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('-# *main', text.lastIndexOf('-# *main') - 1))).toMatchInlineSnapshot(`
     "-# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    --- from: user (tommy)
+    Quick check followed-wait-marker
+    --- from: assistant (TestBot)
+    -# ┣ shell _Run a followed worker and wait_
     The follow-up finished.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)

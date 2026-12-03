@@ -14,7 +14,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { OpenCodeClient, V2Event } from '@opencode/client'
+import type { OpenCodeClient, SessionMetadata, V2Event } from '@opencode/client'
 
 import type { KimakiDb } from './db.ts'
 import { ConfigError, DbError, OpenCodeError } from './errors.ts'
@@ -184,6 +184,24 @@ export function finalAnswer(messages: readonly Message[]): string | null {
     if (text) return text
   }
   return null
+}
+
+// Users the bot added to the session's thread (marker `followers`, sessions.ts): they see it in their sidebar.
+export function threadFollowers(metadata: SessionMetadata | undefined): string[] {
+  const followers: unknown = Object(metadata?.['kimaki'])['followers']
+  return Array.isArray(followers) ? followers.filter((id): id is string => typeof id === 'string') : []
+}
+
+// For whoever reads the answer of a thread the user follows (coordinator note, `kimaki send --wait`
+// output): the user already read it in Discord, so a reply that repeats it shows it twice.
+export function shownToUserNotice(metadata: SessionMetadata | undefined): string | null {
+  const threadId: unknown = Object(metadata?.['kimaki'])['threadId']
+  if (typeof threadId !== 'string' || threadFollowers(metadata).length === 0) return null
+  return [
+    `<shown-to-user threadID="${threadId}">`,
+    `The user follows this thread in Discord and already read this answer there. Do not repeat or summarize it in your reply. Link the thread <#${threadId}> instead, and only when you have something new to add.`,
+    '</shown-to-user>',
+  ].join('\n')
 }
 
 type MessagePart = Extract<Message, { type: 'assistant' }>['content'][number]

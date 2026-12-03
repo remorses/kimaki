@@ -23,6 +23,7 @@ import type { Clock } from './scheduler.ts'
 import type { PluginWait } from './sessions.ts'
 import type { SleepLock } from './sleeps.ts'
 import type { BotStore } from './store.ts'
+import { threadFollowers } from './session-events.ts'
 import type { ScheduledRun } from './system-prompt.ts'
 import type { TranscriptionBaseUrls } from './voice.ts'
 import type { RealtimeBaseUrls, VoiceCalls } from './voice-call.ts'
@@ -167,6 +168,8 @@ export type SessionMarker = {
   parentSessionId: string | null
   // The scheduled run stored at session.create, so /resume keeps the same instruction section.
   task: ScheduledRun | null
+  // Discord users the bot added to the thread (its author, `kimaki send --user`): they see it in the sidebar.
+  followers: string[]
 }
 
 function jsonObject(value: JsonValue | undefined): { readonly [key: string]: JsonValue } | null {
@@ -189,6 +192,7 @@ export function readMarker(metadata: SessionMetadata | undefined): SessionMarker
     task: typeof taskId === 'number'
       ? { id: taskId, cronExpr: typeof cronExpr === 'string' ? cronExpr : null, timezone: typeof timezone === 'string' ? timezone : null }
       : null,
+    followers: threadFollowers(metadata),
   }
 }
 

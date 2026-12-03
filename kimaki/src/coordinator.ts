@@ -3,6 +3,7 @@
 //
 //   thread run ends ─▶ `kimaki send --wait` prompt, wait not over, target busy? ─▶ no note: the wait prints the answer
 //                  ├─▶ run prompt sent by a coordinator (`sender`)?      ─▶ answer + wake that coordinator
+//                  │      user follows the thread (marker `followers`)?    ─▶ same, plus <shown-to-user>: do not repeat it
 //                  ├─▶ run failed?                                       ─▶ error + wake the channel coordinator
 //                  └─▶ else (user steered, routine), channel coordinator? ─▶ short note + wake (no answer)
 //
@@ -23,7 +24,7 @@ import { createLogger } from './logger.ts'
 import { IDLE_REPLY } from './plugin/coordinator.ts'
 import type { Sender } from './prompt.ts'
 import type { Route } from './routes.ts'
-import { finalAnswer, formatDuration, formatTokens, sessionUsage, type Message } from './session-events.ts'
+import { finalAnswer, formatDuration, formatTokens, sessionUsage, shownToUserNotice, type Message } from './session-events.ts'
 import { escapeAttribute } from './system-prompt.ts'
 
 const logger = createLogger('COORDINATOR')
@@ -134,6 +135,8 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   const usage = sessionUsage(messages)
   const stats = usage ? ` context="${formatTokens(usage.contextTokens)} tokens"${usage.runMs === null ? '' : ` duration="${formatDuration(usage.runMs)}"`}` : ''
   const prompted = sentBy !== null
+  // The user is a member of the thread and saw the answer there: a report in the channel would repeat it.
+  const shown = prompted && !run.error ? shownToUserNotice(info.metadata) : null
   const open = `<session-finished sessionID="${run.sessionId}" threadID="${run.threadId}" state="${state}" title="${escapeAttribute(title)}"${routine}${stats} prompt="${prompted ? 'yours' : 'other'}">`
   const text = [
     open,
@@ -143,9 +146,11 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
     `More: kimaki session read ${run.sessionId}`,
     run.error
       ? `This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#${run.threadId}> once, only when they must act or the work cannot go on. Otherwise reply exactly ${IDLE_REPLY}.`
-      : prompted
-        ? `The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#${run.threadId}> once. Otherwise reply exactly ${IDLE_REPLY}.`
-        : `You did not prompt this run: the user saw its answer in the thread. Read the session only when it changes what you do next, for example a step you planned after it. Otherwise reply exactly ${IDLE_REPLY}.`,
+      : !prompted
+        ? `You did not prompt this run: the user saw its answer in the thread. Read the session only when it changes what you do next, for example a step you planned after it. Otherwise reply exactly ${IDLE_REPLY}.`
+        : shown
+          ? `${shown}\nCheck it against the goal and start the next step when it is not reached. Otherwise reply exactly ${IDLE_REPLY}.`
+          : `The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#${run.threadId}> once. Otherwise reply exactly ${IDLE_REPLY}.`,
     '</session-finished>',
   ].join('\n')
   const sent = await oc(bot, 'session.synthetic', (client) =>

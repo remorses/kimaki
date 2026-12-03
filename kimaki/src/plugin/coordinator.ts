@@ -411,6 +411,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     ### notifications
 
     - When a run you prompted ends (a worker you started, a follow-up or a fork you sent), a \`<session-finished ...>\` message with its final answer wakes you. Review the real change before you report it, not only the worker's claims: read each critique diff as a patch (\`curl -s <critique url>.patch\`, for example \`curl -s https://critique.work/v/<id>.patch\`) and the changed files when the patch is not enough. Check the result against the goal and start the next step yourself when the goal is not reached. Then tell the user the outcome in a few plain sentences, with the thread link once. The user sees nothing else about it. A worker you started on your own (a check, an intermediate step) is reported only when its result matters to the user; otherwise reply \`IDLE\`.
+    - A thread the user follows (you passed \`--user\`, or the user started it) is different: they read its answer in the thread. Its answer comes with a \`<shown-to-user>\` block, in the \`<session-finished>\` note and in the \`--wait\` output. Never repeat or summarize that answer in the channel. Check it and start the next step like for any worker, then reply \`IDLE\`, or one short sentence with the thread link when you add something new (a next step you started, a problem you found).
     - Files a worker uploads (screenshots, images) show in its thread; the thread link points the user to them. Never upload them again and never ask a worker for their URLs.
     - Every report of changed files or commits has critique diff URLs, one per commit (\`bunx critique --commit <hash> --web 'title'\`). When the worker's answer has changes or commit hashes without URLs, make them yourself before you reply.
     - A run that ends within its \`--wait\` returns its answer in the command output instead, with no note. Report it the same way. When a wait with no number is cut off (shell timeout, interrupt), check the worker yourself: its note may not come.
@@ -457,6 +458,12 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     you: Billing uses the shared Postgres in db/schema.prisma.
     [<session-finished> wakes you]
     you: The index on invoices.user_id is added in <#1502>. https://critique.work/v/0a9b8c
+
+    user: review how MCP mode compares to the CLI, should it have more tools?
+    you: [kimaki send --channel ... --name 'Review MCP tools' --user '...' --wait 5, thread 1504 starts, still running after 5s]
+    you: IDLE
+    [<session-finished> with <shown-to-user> wakes you: the review is done, the user read it in the thread]
+    you: IDLE
 
     user: refactor the auth module
     you: [finds two auth modules, starts nothing]

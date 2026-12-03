@@ -36,6 +36,7 @@ kimaki --coordinator false
 
 - The coordinator **delegates**: edits, builds, tests and research run in visible threads you can talk to. Hidden subagents are only for quick throwaway lookups. Its own context stays small, so the session can last for weeks.
 - When a thread it started finishes, the coordinator **wakes up** with the final answer and tells you the outcome with a link.
+- When you **follow** that thread (the coordinator added you with `--user`, or you started it), you already read the answer there. The coordinator does not repeat it in the channel: it stays quiet, or posts one short line with the thread link when it adds something new.
 - When a thread **fails** with an error, the coordinator wakes up too, so it can continue the work.
 - When another thread of the channel or a routine finishes, the coordinator **wakes up** with a short note (no answer, you already saw it) and stays quiet unless it needs to act.
 - Write in a worker thread to steer that worker directly, like any Kimaki thread. The coordinator gets a **silent copy** of each message you write there, so it knows what you asked without replying to it.

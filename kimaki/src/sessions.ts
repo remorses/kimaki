@@ -359,6 +359,20 @@ export async function refreshCliContext(bot: Bot) {
   }
 }
 
+// `kimaki send --thread --user` added users to an existing thread: record them in the marker, so the
+// coordinator knows they read the thread (coordinator.ts).
+export async function addFollowers(bot: Bot, { sessionId, userIds }: { sessionId: string; userIds: readonly string[] }) {
+  const info = await oc(bot, 'get session for followers', (client) => client.session.get({ sessionID: sessionId }))
+  if (info instanceof Error) return info
+  const marker = readMarker(info.metadata)
+  if (!marker) return
+  const followers = [...new Set([...marker.followers, ...userIds])].filter((id) => id !== bot.discord.user?.id)
+  if (followers.length === marker.followers.length) return
+  const metadata = { ...info.metadata, kimaki: { ...marker.fields, followers } }
+  const result = await oc(bot, 'add followers', (client) => client.session.update({ sessionID: sessionId, metadata }))
+  if (result instanceof Error) return result
+}
+
 type ChannelDefaults = {
   channel_model?: { model_id: string; variant: string | null } | null
   channel_agent?: { agent_name: string } | null
@@ -450,6 +464,7 @@ export async function startSession(
   const textSlug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-|-$/g, '') || 'session'
   const slug = typeof worktree === 'string' && worktree ? worktree : `${textSlug}-${crypto.randomBytes(4).toString('hex')}`
   const threadName = explicitName ?? (useWorktree ? slug : text.replace(/\s+/g, ' ').slice(0, 80) || 'Kimaki session')
+  const followers = [...new Set([author.id, ...members])].filter((id) => id !== bot.discord.user?.id)
 
   // The thread shows in Discord while the checkout, plugin, agent and model are resolved.
   const creating = (async () => {
@@ -461,9 +476,7 @@ export async function startSession(
     if (thread instanceof Error) return thread
     // Discord only adds the thread creator (the bot); users must be added to see it in the sidebar.
     // Not awaited: the session does not need them, and each add is a Discord round trip.
-    for (const id of new Set([author.id, ...members])) {
-      if (id !== bot.discord.user?.id) void thread.members.add(id).catch((e: Error) => logger.warn(`add member ${id}`, e))
-    }
+    for (const id of followers) void thread.members.add(id).catch((e: Error) => logger.warn(`add member ${id}`, e))
     return { channel, thread }
   })()
   const setup = (async () => {
@@ -501,6 +514,7 @@ export async function startSession(
     ...(bot.warmupTimers && { warmup: bot.warmupTimers }),
     ...cliContext(bot),
     ...(parentSessionId && { parentSessionId }),
+    ...(followers.length > 0 && { followers }),
   }
   const session = await oc(bot, 'session.create', (client) =>
     client.session.create({
@@ -933,7 +947,15 @@ export async function forkBtw(
     return thread
   }
 
-  const kimaki = { threadId: thread.id, channelId: project.channelId, source: 'discord', ...cliContext(bot), ...(parentSessionId && { parentSessionId }) }
+  const followers = author.id === bot.discord.user?.id ? [] : [author.id]
+  const kimaki = {
+    threadId: thread.id,
+    channelId: project.channelId,
+    source: 'discord',
+    ...cliContext(bot),
+    ...(parentSessionId && { parentSessionId }),
+    ...(followers.length > 0 && { followers }),
+  }
   const fromCoordinator = !source.isThread()
   const marked = await oc(bot, 'session.update', (client) => client.session.update({ sessionID: forked.id, metadata: { kimaki } }))
   if (marked instanceof Error) return marked
@@ -951,7 +973,7 @@ export async function forkBtw(
     isNew: false,
   })
   if (bound instanceof Error) return bound
-  await thread.members.add(author.id).catch((e: Error) => logger.warn(`add btw member`, e))
+  for (const id of followers) await thread.members.add(id).catch((e: Error) => logger.warn(`add btw member`, e))
   const intro = await thread
     .send({
       content: `${asSubtext(`Reusing context from <#${source.id}>`)}\n${formatEchoReply({ username: author.username, text })}`.slice(0, 2_000),

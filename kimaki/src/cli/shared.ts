@@ -15,7 +15,7 @@ import { canonicalPath } from '../file-edit-log.ts'
 import type { LockRouteInput, LockRouteName } from '../lock-routes.ts'
 import { callBot } from '../lock-server.ts'
 import { resolveOpencode } from '../opencode-server.ts'
-import { readSessionMarkdown, resolveSession, waitForSessions, type WaitStatus } from '../session-events.ts'
+import { readSessionMarkdown, resolveSession, shownToUserNotice, waitForSessions, type WaitStatus } from '../session-events.ts'
 
 export const DATA_DIR_HELP = 'Data directory (default: ~/.kimaki)'
 export const SESSION_HELP = 'Session ID, Discord thread ID or thread URL (default: OPENCODE_SESSION_ID)'
@@ -128,7 +128,10 @@ export async function waitAndPrintSessions({ client, sessionIds, dataDir, signal
     }
     const markdown = await readSessionMarkdown({ client, sessionId })
     if (markdown instanceof Error) fail(markdown)
-    process.stdout.write(`${header}\n\n${markdown}\n\n`)
+    // A failed lookup only loses the notice, not the answer.
+    const info = await client.session.get({ sessionID: sessionId }).catch(() => null)
+    const shown = shownToUserNotice(info?.metadata)
+    process.stdout.write(`${header}\n\n${markdown}\n\n${shown ? `${shown}\n\n` : ''}`)
   }
   return [...statuses.values()].every((status) => status !== 'running')
 }

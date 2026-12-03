@@ -44,7 +44,7 @@ import { discordMessageId, formatEcho, queuedItems } from './queue.ts'
 import { noAnswerError, parseRemoteResult, remoteEnvelope, promptFilePath, REMOTE_TIMEOUT_MS, type RemoteResult } from './remote-send.ts'
 import { parseTextMessage, type Route } from './routes.ts'
 import { allMessages } from './session-events.ts'
-import { ensureSessionMarker, forkBtw, startSession, switchAgent, conversationProject } from './sessions.ts'
+import { addFollowers, ensureSessionMarker, forkBtw, startSession, switchAgent, conversationProject } from './sessions.ts'
 import { cancelSleep } from './sleeps.ts'
 import type { ScheduledRun } from './system-prompt.ts'
 import { attachmentsBlock, stripTurnContext, type PromptAttachment, type TurnContext } from './system-prompt.ts'
@@ -628,6 +628,10 @@ export async function send(
       return !project && !localOnly ? remoteSend(bot, input) : new ConfigError({ reason: 'No local session for this thread' })
     }
     addMembers(thread, userIds)
+    if (thread.isThread() && userIds.length > 0) {
+      const followed = await addFollowers(bot, { sessionId, userIds })
+      if (followed instanceof Error) logger.warn(`followers of ${sessionId}`, followed)
+    }
     const explicit = input.model ? parseModel(input.model, null) : null
     if (input.model && !explicit) return new ConfigError({ reason: 'Use --model provider/model' })
     // The coordinator keeps its model; /model in its channel changes it.
