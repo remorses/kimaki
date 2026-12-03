@@ -5,8 +5,8 @@
 // channels without their own model (global_models). Verbosity and coordinator
 // mode are always per channel.
 //
-//   /agent          ─▶ agent select ─▶ session or channel
-//   /<agent>-agent  ─▶ same, without the select
+//   /agent name:    ─▶ session or channel (autocomplete: primary agents)
+//   /<agent>-agent  ─▶ same, optional prompt and variant
 //   /model          ─▶ provider ─▶ model ─▶ variant (if any) ─▶ scope: session | channel | global
 //                   └▶ reset buttons: session model ─▶ channel default, channel model ─▶ removed
 //   /model-variant  ─▶ variant of the current model ─▶ scope
@@ -21,6 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import * as orm from 'drizzle-orm'
 import {
   SlashCommandBuilder,
+  type AutocompleteInteraction,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type MessageComponentInteraction,
@@ -31,11 +32,10 @@ import { globalModel, isCoordinatorChannel, oc, parseModel, type Bot, type Model
 import { verbosityFromV1, verbosityToV1, type Verbosity } from '../db.ts'
 import { ConfigError, DbError } from '../errors.ts'
 import { button, buttonRow, paginate, selectedPage, selectRow, type UiMessage } from '../format-parts.ts'
-import { replyError, resolveTarget, type InteractionRoutes, type InteractionTarget } from '../interaction-context.ts'
+import { replyError, resolveTarget, respondChoices, type InteractionRoutes, type InteractionTarget } from '../interaction-context.ts'
 import * as schema from '../schema.ts'
 import { agentSelection, primaryAgents, switchAgent } from '../sessions.ts'
 
-const AGENT_PREFIX = 'agent:'
 const MODEL_PREFIX = 'model:'
 const MODEL_RESET_PREFIX = 'model_reset:'
 const VERBOSITY_PREFIX = 'verbosity:'
@@ -293,12 +293,12 @@ async function setAgent(bot: Bot, { target, agent, model }: { target: Interactio
   }
   const choice = model ?? selected.model
   const modelText = choice ? `\nModel: \`${modelLabel(choice)}\`` : ''
-  const previous = before.agent && before.agent !== agent ? ` (was **${before.agent}**)` : ''
-  const verb = before.agent === agent ? 'Using' : 'Switched to'
+  const previous = before.agent && before.agent !== selected.agent ? ` (was **${before.agent}**)` : ''
+  const verb = before.agent === selected.agent ? 'Using' : 'Switched to'
   if (before.scope === 'session') {
-    return `${verb} **${agent}** agent for this session${previous}${modelText}\nThe agent changes from the next step.`
+    return `${verb} **${selected.agent}** agent for this session${previous}${modelText}\nThe agent changes from the next step.`
   }
-  return `${verb} **${agent}** agent for this channel${previous}${modelText}\nAll new sessions will use this agent.`
+  return `${verb} **${selected.agent}** agent for this channel${previous}${modelText}\nAll new sessions will use this agent.`
 }
 
 // /<agent>-agent without a prompt: agent and thinking level for the session or channel.
@@ -313,41 +313,27 @@ export async function applyAgent(
   await interaction.editReply({ content: `${content}${thinking}` })
 }
 
-async function agentMenu(bot: Bot, interaction: ChatInputCommandInteraction) {
+async function agentCommand(bot: Bot, interaction: ChatInputCommandInteraction) {
   const target = await resolveTarget(bot, interaction.channelId)
   if (target instanceof Error) return replyError(interaction, target)
   await interaction.deferReply()
-  const [agents, now] = await Promise.all([primaryAgents(bot, target.directory), current(bot, target)])
-  if (agents instanceof Error) return replyError(interaction, agents)
-  if (now instanceof Error) return replyError(interaction, now)
-  if (agents.length === 0) return replyError(interaction, new ConfigError({ reason: 'No primary agents available' }))
-  const currentText = now.agent ? `**Current (${now.scope}):** \`${now.agent}\`` : '**Current:** default'
-  await interaction.editReply({
-    content: `**Set Agent Preference**\n${currentText}\nSelect an agent:`,
-    components: [
-      selectRow({
-        customId: `${AGENT_PREFIX}${interaction.channelId}`,
-        placeholder: 'Select an agent',
-        options: agents.map((agent) => ({
-          label: agent.name,
-          value: agent.id,
-          description: agent.description || `${agent.mode} agent`,
-          default: agent.id === now.agent,
-        })),
-      }),
-    ],
-  })
+  const content = await setAgent(bot, { target, agent: interaction.options.getString('name', true).trim() })
+  if (content instanceof Error) return replyError(interaction, content)
+  await interaction.editReply({ content })
 }
 
-async function handleAgentSelect(bot: Bot, interaction: StringSelectMenuInteraction) {
-  const agent = interaction.values[0]
+async function agentChoices(bot: Bot, interaction: AutocompleteInteraction) {
   const target = await resolveTarget(bot, interaction.channelId)
-  if (target instanceof Error) return replyError(interaction, target)
-  if (!agent) return
-  await interaction.deferUpdate()
-  const content = await setAgent(bot, { target, agent })
-  if (content instanceof Error) return replyError(interaction, content)
-  await interaction.editReply({ content, components: [] })
+  if (target instanceof Error) return respondChoices(interaction, target)
+  const agents = await primaryAgents(bot, target.directory)
+  if (agents instanceof Error) return respondChoices(interaction, agents)
+  const query = interaction.options.getFocused().toLowerCase()
+  return respondChoices(
+    interaction,
+    agents
+      .filter((agent) => agent.id.toLowerCase().includes(query) || agent.name.toLowerCase().includes(query))
+      .map((agent) => ({ name: agent.description ? `${agent.name} - ${agent.description}` : agent.name, value: agent.id })),
+  )
 }
 
 // --- /model and /model-variant
@@ -511,7 +497,7 @@ async function toggleCoordinatorCommand(bot: Bot, interaction: ChatInputCommandI
 
 // --- Routes
 
-// /agent, /model, /model-variant, /verbosity, /toggle-coordinator and their selects. One per bot:
+// /agent, /model, /model-variant, /verbosity, /toggle-coordinator and their components. One per bot:
 // the /model wizard picks stay in this closure.
 export function createPreferenceRoutes(): InteractionRoutes {
   const wizards = new Map<string, ModelWizard>()
@@ -615,7 +601,14 @@ export function createPreferenceRoutes(): InteractionRoutes {
 
   return {
     commands: {
-      agent: { definition: new SlashCommandBuilder().setName('agent').setDescription('Set the agent for this session or channel'), run: agentMenu },
+      agent: {
+        definition: new SlashCommandBuilder()
+          .setName('agent')
+          .setDescription('Set the agent for this session or channel')
+          .addStringOption((option) => option.setName('name').setDescription('Agent name').setRequired(true).setAutocomplete(true)),
+        run: agentCommand,
+        autocomplete: agentChoices,
+      },
       model: { definition: new SlashCommandBuilder().setName('model').setDescription('Set the model for this session, channel or all channels'), run: modelMenu },
       'model-variant': {
         definition: new SlashCommandBuilder().setName('model-variant').setDescription('Change the thinking level of the current model'),
@@ -628,6 +621,6 @@ export function createPreferenceRoutes(): InteractionRoutes {
       },
     },
     buttons: { [MODEL_RESET_PREFIX]: modelReset },
-    selects: { [AGENT_PREFIX]: handleAgentSelect, [MODEL_PREFIX]: modelSelect, [VERBOSITY_PREFIX]: handleVerbositySelect },
+    selects: { [MODEL_PREFIX]: modelSelect, [VERBOSITY_PREFIX]: handleVerbositySelect },
   }
 }

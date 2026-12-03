@@ -130,14 +130,25 @@ async function sessionModel(threadId: string) {
 test('/agent switches the session agent in a thread and the default in a channel', async () => {
   const { discord, channelId } = twin
   const thread = await newThread(channelId, 'Agent thread')
-  await discord.thread(thread.id).user(TEST_USER_ID).runSlashCommand({ name: 'agent' })
-  expect(await pick({ channelId: thread.id, prefix: 'agent:', value: 'plan' })).toMatchInlineSnapshot(`
+  const user = discord.thread(thread.id).user(TEST_USER_ID)
+  expect(await user.autocomplete({ name: 'agent', options: [{ name: 'name', type: 3, value: '' }], focused: 'name' })).toMatchInlineSnapshot(`
     [
-      "Build",
-      "Plan",
-      "thinker",
+      {
+        "name": "Build - The default agent. Executes tools based on configured permissions.",
+        "value": "build",
+      },
+      {
+        "name": "Plan - Read-only agent for exploring the codebase and planning work before implementation.",
+        "value": "plan",
+      },
+      {
+        "name": "thinker",
+        "value": "thinker",
+      },
     ]
   `)
+  await user.runSlashCommand({ name: 'agent', options: [{ name: 'name', type: 3, value: 'plan' }] })
+  await waitForBotMessageContaining({ discord, threadId: thread.id, text: 'Switched to **plan** agent' })
   await discord.thread(thread.id).user(TEST_USER_ID).sendMessage({ content: 'Next message' })
   await waitForFooter({ discord, threadId: thread.id, count: 2 })
   expect(await discord.thread(thread.id).text()).toMatchInlineSnapshot(`
@@ -158,8 +169,8 @@ test('/agent switches the session agent in a thread and the default in a channel
   `)
   expect((await sessionModel(thread.id)).agent).toBe('plan')
 
-  await discord.channel(twin.quietChannelId).user(TEST_USER_ID).runSlashCommand({ name: 'agent' })
-  await pick({ channelId: twin.quietChannelId, prefix: 'agent:', value: 'plan' })
+  await discord.channel(twin.quietChannelId).user(TEST_USER_ID).runSlashCommand({ name: 'agent', options: [{ name: 'name', type: 3, value: 'plan' }] })
+  await waitForBotMessageContaining({ discord, threadId: twin.quietChannelId, text: 'agent for this channel' })
   const planned = await newThread(twin.quietChannelId, 'Uses the channel agent')
   expect((await sessionModel(planned.id)).agent).toBe('plan')
   expect(await discord.channel(twin.quietChannelId).text()).toMatchInlineSnapshot(`
@@ -461,8 +472,7 @@ test('agent selection replaces a stale model and uses the agent model for varian
   const client = await server.client()
   await client.session.switchAgent({ sessionID, agent: 'build' })
   await client.session.switchModel({ sessionID, model: { providerID: 'missing', id: 'stale-model' } })
-  await user.runSlashCommand({ name: 'agent' })
-  await pick({ channelId: thread.id, prefix: 'agent:', value: 'thinker' })
+  await user.runSlashCommand({ name: 'agent', options: [{ name: 'name', type: 3, value: 'thinker' }] })
   await waitForBotMessageContaining({ discord, threadId: thread.id, text: 'Switched agent from Build to Thinker' })
   expect(await discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
@@ -472,10 +482,10 @@ test('agent selection replaces a stale model and uses the agent model for varian
     ok
     -# *main ⋅ Ns ⋅ deterministic-v2#fast*
     -# Switched model to missing/stale-model
+    -# Switched model to Thinker (high)
     Switched to **thinker** agent for this session (was **build**)
     Model: \`deterministic-provider/deterministic-thinker (high)\`
     The agent changes from the next step.
-    -# Switched model to Thinker (high)
     -# Switched agent from Build to Thinker"
   `)
   expect((await sessionModel(thread.id)).model).toEqual({ providerID: 'deterministic-provider', id: 'deterministic-thinker', variant: 'high' })
@@ -497,10 +507,10 @@ test('agent selection replaces a stale model and uses the agent model for varian
     ok
     -# *main ⋅ Ns ⋅ deterministic-v2#fast*
     -# Switched model to missing/stale-model
+    -# Switched model to Thinker (high)
     Switched to **thinker** agent for this session (was **build**)
     Model: \`deterministic-provider/deterministic-thinker (high)\`
     The agent changes from the next step.
-    -# Switched model to Thinker (high)
     -# Switched agent from Build to Thinker
     Switched to **build** agent for this session (was **thinker**)
     The agent changes from the next step.
@@ -523,10 +533,10 @@ test('agent selection replaces a stale model and uses the agent model for varian
     ok
     -# *main ⋅ Ns ⋅ deterministic-v2#fast*
     -# Switched model to missing/stale-model
+    -# Switched model to Thinker (high)
     Switched to **thinker** agent for this session (was **build**)
     Model: \`deterministic-provider/deterministic-thinker (high)\`
     The agent changes from the next step.
-    -# Switched model to Thinker (high)
     -# Switched agent from Build to Thinker
     Switched to **build** agent for this session (was **thinker**)
     The agent changes from the next step.

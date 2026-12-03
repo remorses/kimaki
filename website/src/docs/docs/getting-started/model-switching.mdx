@@ -9,8 +9,8 @@ Pick a model with **`/model`**, a thinking level with **`/model-variant`**, and 
 ```diagram
 /model          ──▶ provider ──▶ model ──▶ thinking level ──▶ this session | this channel | all channels
 /model-variant  ──▶ thinking level of the current model  ──▶ this session | this channel
-/agent          ──▶ agent dropdown                        ──▶ session (in a thread) | channel
-/plan-agent     ──▶ same as /agent, one step, optional prompt and variant
+/agent name:    ──▶ agent picked inline (autocomplete)    ──▶ session (in a thread) | channel
+/plan-agent     ──▶ same as /agent, optional prompt and variant
 ```
 
 Every change in a thread applies **from the next step** of the running session. A change in a project channel becomes the default for **new sessions** in that channel.
@@ -39,7 +39,11 @@ Only providers with credentials show up. Connect one first with [`/login`](../ge
 
 ## /agent and agent commands
 
-`/agent` shows the primary agents of the project. In a thread it switches the session's agent; in a project channel it sets the agent for new sessions.
+`/agent name:` takes the agent inline: autocomplete lists the primary agents of the project, and the command applies at once, with no dropdown step. In a thread it switches the session's agent; in a project channel it sets the agent for new sessions.
+
+```
+/agent name:plan
+```
 
 Kimaki also registers **one slash command per primary agent**, named `/<name>-agent`. It has two optional options:
 
@@ -86,7 +90,7 @@ In OpenCode 2 the main session runs the model picked with `/model` (or the OpenC
 
 | Field         | Description                                                              |
 | ------------- | ------------------------------------------------------------------------ |
-| `description` | Shown in the `/agent` dropdown and as the `/<name>-agent` description    |
+| `description` | Shown in `/agent` autocomplete and as the `/<name>-agent` description    |
 | `mode`        | `primary` (shown in Discord), `subagent`, or `all`                       |
 | `permission`  | Rules like `edit: deny` or `bash: ask`; see [Tool Permissions](../configuration/permissions) |
 | `model`, `variant` | Model and thinking level when the agent runs as a subagent          |
