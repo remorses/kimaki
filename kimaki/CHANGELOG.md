@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.10.0
+
+1. **The coordinator no longer repeats answers you already read.** When it starts a worker with `kimaki send --user`, or sends a follow-up to a thread you started, you follow that thread in your sidebar and read its answer there. The coordinator still gets the answer to check it and plan the next step, marked with a `<shown-to-user>` block. It now stays quiet in the channel, or posts one short line with the thread link when it adds something new. `kimaki send --wait` and `kimaki session wait` print the same block after the answer of a thread you follow.
+
+2. **The coordinator no longer starts the same worker twice.** A message you send in a coordinator channel interrupts its running `kimaki send`, so the new thread in the command output was lost and the coordinator sent the task again. It now gets every thread it starts as a silent `<session-started>` note, also after an interrupt, and sends your new message to that thread as a follow-up.
+
+3. **`q` is a short alias of the `queue` suffix.** End a message with `. q`, `! Q` or `q` on its own last line to queue it after the current run. `btw q` forks like `btw queue`. Case does not matter, and a word that only ends in q, like `faq`, does not match:
+
+   ```bash
+   kimaki send --thread <thread_id> --prompt 'Run the tests after your current work. q'
+   ```
+
+4. **`/agent` takes the agent as an inline option** with autocomplete, so picking an agent is one step. In a thread it switches the session agent; in a project channel it sets the agent for new sessions:
+
+   ```
+   /agent name:plan
+   ```
+
+5. **`/clear-queue` and `/abort` list every queued message they removed.** Before, the reply only gave a count, so an older queued message could be removed without notice:
+
+   ```
+   -# Cleared 2 queued messages
+   -# » Also add the app icon to the headline
+   -# » Make the left mascot smaller
+   ```
+
+   `kimaki session queue clear` and `kimaki session abort` return the removed texts in `cleared` (an array, before a number).
+
+6. **The footer counts background shells started inside Code Mode scripts.** When a `tools.shell` call in an `execute` script outlives its timeout and moves to the background, the footer now shows it:
+
+   ```
+   -# *main ⋅ 2s ⋅ claude-opus-5-5#high ⋅ 1 bg shell*
+   ```
+
+7. **`kimaki buttons` and `kimaki upload-request` work from Code Mode again.** Newer OpenCode versions give each call inside `execute` its own call ID, and the commands failed after 10 seconds with `No running shell call observed`. The buttons now appear right after the `execute` line.
+
 ## 1.9.0
 
 1. **The coordinator knows what you write in worker threads.** Each message you send directly in a worker thread reaches the coordinator at once as a silent `<thread-prompt>` note that names the thread and session. It does not make the coordinator reply, and steers that interrupt each other are no longer lost. Every finished or failed thread run now wakes the coordinator. Runs it did not start come with a short note and no answer, which keeps its context small: it reads the session when it needs the result, and continues the work after an error.
