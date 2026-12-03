@@ -67,6 +67,14 @@ When the run finishes, OpenCode starts the next queued message. Kimaki changes t
 
 **`/abort`** stops the current run and also clears the queue.
 
+Both commands list every message they removed, so you see at once if an older one was still waiting:
+
+```
+-# Cleared 2 queued messages
+-# » Also add the app icon to the headline
+-# » Make the left mascot smaller
+```
+
 ## Queueing a command
 
 You can queue an OpenCode command, not only text:

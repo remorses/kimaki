@@ -130,6 +130,16 @@ function cut(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
 }
 
+// One line per removed prompt in formatCleared.
+const CLEARED_PREVIEW_CHARS = 120
+
+// /clear-queue and /abort name every prompt they removed (clearQueue in prompt.ts): a prompt
+// removed by mistake, like an older one still waiting, is seen at once and can be sent again.
+export function formatCleared({ status, texts }: { status: string; texts: readonly string[] }): string {
+  const previews = texts.map((text) => asSubtext(`» ${cut(text.replace(/\s+/g, ' ').trim(), CLEARED_PREVIEW_CHARS) || '(no text)'}`))
+  return cut([asSubtext(status), ...previews].join('\n'), DISCORD_TEXT_LIMIT)
+}
+
 // The ack of a prompt with a Discord message replies to it. Without one (CLI,
 // routines, TUI) the ack itself shows the prompt, and its status line below.
 function ackContent(item: PendingInput, status: string | null): string {

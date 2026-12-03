@@ -260,6 +260,7 @@ test('/queue and /clear-queue', async () => {
     [reply to TestBot: -# » **tommy:** Slash queued-two]
     -# Queued
     -# Cleared 1 queued message
+    -# » Slash queued-one
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
     [reply to TestBot: -# » **tommy:** Slash queued-two]

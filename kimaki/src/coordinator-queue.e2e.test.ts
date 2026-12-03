@@ -154,6 +154,7 @@ test('/queue and /clear-queue in a coordinator', async () => {
     [reply to TestBot: -# » **tommy:** Slash queued-two]
     -# Queued
     -# Cleared 1 queued message
+    -# » Slash queued-one
     [reply to tommy: Slash queue here slow-marker]
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
@@ -260,7 +261,8 @@ test('/abort in a coordinator stops the run and clears the queue', async () => {
     --- from: assistant (TestBot)
     [reply to tommy: Never runs queued-one. queue]
     -# Removed from queue
-    -# Request **aborted**, cleared 1 queued message"
+    -# Request **aborted**, cleared 1 queued message
+    -# » Never runs queued-one"
   `)
 })
 

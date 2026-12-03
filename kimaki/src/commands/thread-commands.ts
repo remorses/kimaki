@@ -31,6 +31,7 @@ import {
 } from '../interaction-context.ts'
 import { shellQuote } from '../lock-server.ts'
 import { abort, clearQueue, dispatch, redo, undo } from '../prompt.ts'
+import { formatCleared } from '../queue.ts'
 import type { Route } from '../routes.ts'
 import { formatDuration, type Message } from '../session-events.ts'
 import { endCoordinator, forkBtw, primaryAgents } from '../sessions.ts'
@@ -97,8 +98,9 @@ async function abortCommand(bot: Bot, interaction: ChatInputCommandInteraction, 
   await interaction.deferReply()
   const result = await abort(bot, { threadId: conversation.id })
   if (result instanceof Error) return replyError(interaction, result)
-  const note = result.cleared > 0 ? `, cleared ${result.cleared} queued message${result.cleared > 1 ? 's' : ''}` : ''
-  await interaction.editReply({ content: asSubtext(`Request **aborted**${note}`) })
+  const count = result.cleared.length
+  const note = count > 0 ? `, cleared ${count} queued message${count > 1 ? 's' : ''}` : ''
+  await interaction.editReply({ content: formatCleared({ status: `Request **aborted**${note}`, texts: result.cleared }), allowedMentions: { parse: [] } })
 }
 
 // Also with coordinator mode off: the channel keeps its binding until a reset.
@@ -159,9 +161,9 @@ async function clearQueueCommand(bot: Bot, interaction: ChatInputCommandInteract
   await interaction.deferReply()
   const result = await clearQueue(bot, { threadId: conversation.id, position: interaction.options.getInteger('position') })
   if (result instanceof Error) return replyError(interaction, result)
-  const content =
-    result.cleared === 0 ? asSubtext('No queued messages') : `-# Cleared ${result.cleared} queued message${result.cleared > 1 ? 's' : ''}`
-  await interaction.editReply({ content })
+  const count = result.cleared.length
+  const status = count === 0 ? 'No queued messages' : `Cleared ${count} queued message${count > 1 ? 's' : ''}`
+  await interaction.editReply({ content: formatCleared({ status, texts: result.cleared }), allowedMentions: { parse: [] } })
 }
 
 async function btwCommand(bot: Bot, interaction: ChatInputCommandInteraction, { conversation }: SessionTarget) {

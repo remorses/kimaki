@@ -40,14 +40,14 @@ import { ConfigError, DbError, DiscordError, OpenCodeError, OpenCodeUnavailableE
 import { formatError, NOTIFY_MESSAGE_FLAGS } from './format-parts.ts'
 import { createLogger } from './logger.ts'
 import type { SendInput } from './lock-routes.ts'
-import { discordMessageId, formatEcho } from './queue.ts'
+import { discordMessageId, formatEcho, queuedItems } from './queue.ts'
 import { noAnswerError, parseRemoteResult, remoteEnvelope, promptFilePath, REMOTE_TIMEOUT_MS, type RemoteResult } from './remote-send.ts'
 import { parseTextMessage, type Route } from './routes.ts'
 import { allMessages } from './session-events.ts'
 import { ensureSessionMarker, forkBtw, startSession, switchAgent, conversationProject } from './sessions.ts'
 import { cancelSleep } from './sleeps.ts'
 import type { ScheduledRun } from './system-prompt.ts'
-import { attachmentsBlock, type PromptAttachment, type TurnContext } from './system-prompt.ts'
+import { attachmentsBlock, stripTurnContext, type PromptAttachment, type TurnContext } from './system-prompt.ts'
 import { isBusy, type UploadFile } from './thread-reducer.ts'
 import { resolveWorkingDirectory } from './worktrees.ts'
 
@@ -208,22 +208,26 @@ export async function cancelQueuedPrompt(bot: Bot, { threadId, inboxID }: { thre
   if (result instanceof Error) return result
 }
 
-// Cancels queued items: one by 1-based position, or all of them.
+// Cancels queued items: one by 1-based position, or all of them. Returns the text of each
+// removed prompt, so the caller can show what is gone.
 export async function clearQueue(
   bot: Bot,
   { threadId, position }: { threadId: string; position?: number | null },
-): Promise<OpenCodeUnavailableError | OpenCodeError | { cleared: number }> {
+): Promise<OpenCodeUnavailableError | OpenCodeError | { cleared: string[] }> {
   const sessionId = rootSession(bot, threadId)
   if (sessionId instanceof Error) return sessionId
   const inbox = await oc(bot, 'session.inbox.list', (client) => client.session.inbox.list({ sessionID: sessionId }))
   if (inbox instanceof Error) return inbox
-  const queued = inbox.filter((item) => item.type === 'user' && item.delivery === 'queue')
+  const queued = inbox.flatMap((item) => (item.type === 'user' && item.delivery === 'queue' ? [item] : []))
   const targets = position ? queued.slice(position - 1, position) : queued
+  // Read before cancelling: the view has the text as the thread showed it (a queued command by its typed name).
+  const view = bot.store.getState().threads[threadId]
+  const shown = new Map(view ? queuedItems(view).map((item) => [item.inboxID, item.text]) : [])
   for (const item of targets) {
     const result = await cancelQueuedPrompt(bot, { threadId, inboxID: item.id })
     if (result instanceof Error) return result
   }
-  return { cleared: targets.length }
+  return { cleared: targets.map((item) => shown.get(item.id) ?? stripTurnContext(item.payload.text)) }
 }
 
 // /abort: stop the run, drop the queue, cancel pending questions and permissions.
