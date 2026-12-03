@@ -20,6 +20,7 @@
 
 import { ButtonStyle } from 'discord.js'
 import { produce, type Draft } from 'immer'
+import { z } from 'zod'
 import type {
   FormInfo,
   JsonValue,
@@ -121,8 +122,9 @@ export type ThreadView = {
   tools: Readonly<Record<string, ToolCall>>
   agentUi: readonly AgentPrompt[]
   children: Readonly<Record<string, Child>>
-  // Background shells started by tool calls: shell ID -> label, until their job ends.
-  shells: Readonly<Record<string, string>>
+  // Background shells: shell ID -> description, until their finish notice. null: no tool call
+  // tells it, e.g. a shell an `execute` script started (Code Mode calls get no tool events).
+  shells: Readonly<Record<string, string | null>>
   // Blank line between text and tool blocks. null: the current answer posted nothing yet (no footer).
   lastKind: 'text' | 'tool' | null
   lastRetryAt: number | null
@@ -197,8 +199,24 @@ export type KimakiEvent =
   // After a (re)connect: which sessions of the thread run, and what they wait on.
   // `directory`: the root session's location now, null when it could not be read.
   | { type: 'kimaki.snapshot'; at: number; directory: string | null; activeSessionIds: readonly string[]; activeShellIds: readonly string[]; sessions: readonly SessionSnapshot[] }
+  // OpenCode's `experimental.job.updated` (see jobEvent).
+  | { type: 'kimaki.job'; job: z.infer<typeof JobUpdated>['data']['info'] }
 
 export type ThreadEvent = V2Event | KimakiEvent
+
+// OpenCode publishes it when a job starts in or moves to the background, and when any job ends.
+// TODO: use the SDK event once @opencode/client is bumped past 2.0.29, which does not declare it (2.4 does).
+const JobUpdated = z.object({
+  data: z.object({
+    info: z.object({ kind: z.string(), id: z.string(), sessionID: z.string(), status: z.string(), shellID: z.string().optional() }),
+  }),
+})
+export function jobEvent(event: V2Event): Extract<KimakiEvent, { type: 'kimaki.job' }> | null {
+  const type: string = event.type
+  if (type !== 'experimental.job.updated') return null
+  const parsed = JobUpdated.safeParse(event)
+  return parsed.success ? { type: 'kimaki.job', job: parsed.data.data.info } : null
+}
 
 export function isKimakiEvent(event: ThreadEvent): event is KimakiEvent {
   return event.type.startsWith('kimaki.')
@@ -722,6 +740,12 @@ function applyKimaki({ draft, event, prefs, emit }: Context & { event: KimakiEve
     case 'kimaki.child':
       draft.children[event.sessionId] ??= { agent: event.agent, description: '', background: false, running: false }
       return
+    case 'kimaki.job': {
+      // The only start signal for shells of `execute` scripts. Their finish notice removes them (finishShell).
+      const { job } = event
+      if (job.kind === 'shell' && job.status === 'running' && job.shellID) draft.shells[job.shellID] ??= null
+      return
+    }
     case 'kimaki.snapshot': {
       // A move while disconnected: no notice, only the new location.
       if (event.directory) draft.directory = event.directory

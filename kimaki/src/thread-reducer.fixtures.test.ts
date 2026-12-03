@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest'
 
 import { queuedItems } from './queue.ts'
-import { emptyView, isBusy, type ThreadEvent } from './thread-reducer.ts'
+import { emptyView, isBusy, jobEvent, type ThreadEvent } from './thread-reducer.ts'
 import { effectLines, loadFixture, replay } from './test/replay.ts'
 
 test('tools: names from tool.input.started, failed tool lines, read-only tools hidden, one footer', () => {
@@ -357,6 +357,29 @@ test('shell-background: background shell line even without side effects, finishe
       : event
   ))
   expect(effectLines(replay({ events: reconnected, view }).effects).filter((line) => line.startsWith('-# *main') && line.includes('bg shell'))).toHaveLength(2)
+})
+
+test('execute-background: a shell an execute script moved to the background counts in the footer', () => {
+  // Code Mode inner calls get no tool events: only experimental.job.updated tells the shell started.
+  const events = loadFixture('execute-background.events.jsonl').map((event): ThreadEvent => jobEvent(event) ?? event)
+  const { effects, view } = replay({ events })
+  expect(effectLines(effects)).toMatchInlineSnapshot(`
+    [
+      "-# » **user:** Call the execute tool exactly once with this code: const r = await tools.shell({ command: 'sleep 4; echo fixture-done', timeout: 500 }); return r.shellID. Then reply with one short line saying the shell runs in the background. When its background result arrives later, reply with one short line.",
+      "[typing on]",
+      "-# *using anthropic/claude-opus-5-5 high ⋅ build*",
+      "-# ┣ execute",
+      "\\nThe shell command runs in the background as \`sh_22ddf9d41001RvXCkEJY8ydeuC\`.",
+      "[typing off]",
+      "-# *main ⋅ 2s ⋅ claude-opus-5-5#high ⋅ 1 bg shell*",
+      "-# background shell finished",
+      "[typing on]",
+      "\\nThe background shell finished and printed \`fixture-done\`.",
+      "[typing off]",
+      "-# *main ⋅ 1s ⋅ claude-opus-5-5#high*",
+    ]
+  `)
+  expect(view.shells).toMatchInlineSnapshot(`{}`)
 })
 
 test('shell: user !cmd output while idle and while busy, synthetic items render nothing', () => {

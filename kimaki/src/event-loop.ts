@@ -30,6 +30,7 @@ import {
   emptyView,
   eventSessionId,
   isKimakiEvent,
+  jobEvent,
   reduce,
   type Effect,
   type KimakiEvent,
@@ -476,16 +477,17 @@ export function createEventLoop({
       deliver(threadId, event)
     },
 
-    onEvent(event: V2Event): void {
-      if (CATALOG_EVENTS.has(event.type)) {
+    onEvent(raw: V2Event): void {
+      if (CATALOG_EVENTS.has(raw.type)) {
         // Credential events have no location: they can change every directory.
-        const directories = event.location ? [event.location.directory] : [...modelCatalog.keys()]
+        const directories = raw.location ? [raw.location.directory] : [...modelCatalog.keys()]
         for (const directory of directories) {
           if (modelCatalog.has(directory)) void loadModels(directory, { reload: true })
         }
         return
       }
-      const sessionId = eventSessionId(event)
+      const event = jobEvent(raw) ?? raw
+      const sessionId = event.type === 'kimaki.job' ? event.job.sessionID : eventSessionId(event)
       if (!sessionId) return
       const { sessionThreads } = store.getState()
       const threadId = sessionThreads[sessionId]
