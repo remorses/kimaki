@@ -29,3 +29,6 @@ zig-out
 website/.wrangler/
 .wrangler
 betterstack
+
+# files users upload to kimaki sessions
+/uploads
