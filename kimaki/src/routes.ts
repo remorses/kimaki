@@ -4,7 +4,7 @@
 //
 //   "!pnpm test"            shell
 //   "text. btw" / "\nbtw"   btw        (fork into a side thread)
-//   "text. queue"           queue      (after the current run)
+//   "text. queue" / ". q"   queue      (after the current run)
 //   "/review args"          command    (if OpenCode knows the command)
 //   anything else           steer      (interrupts the current run)
 
@@ -18,8 +18,9 @@ export type Route =
 
 const BTW_SUFFIX_RE = /(?:[.!?,;:])\s*btw\.?\s*$|\n\s*btw\.?\s*$/i
 // "btw queue" forks at once: a queued fork is not native (spec 9.2).
-const BTW_QUEUE_SUFFIX_RE = /(?:[.!?,;:])\s*btw\s+queue\.?\s*$|\n\s*btw\s+queue\.?\s*$/i
-const QUEUE_SUFFIX_RE = /(?:[.!?,;:]|^)\s*queue\.?\s*$|\n\s*queue\.?\s*$/i
+// "q" is an alias of "queue"; the punctuation or newline before it keeps "faq" from matching.
+const BTW_QUEUE_SUFFIX_RE = /(?:[.!?,;:])\s*btw\s+(?:queue|q)\.?\s*$|\n\s*btw\s+(?:queue|q)\.?\s*$/i
+const QUEUE_SUFFIX_RE = /(?:[.!?,;:]|^)\s*(?:queue|q)\.?\s*$|\n\s*(?:queue|q)\.?\s*$/i
 const COMMAND_RE = /^\/([\w.:-]+)(?:\s+([\s\S]*))?$/
 
 export function stripQueueSuffix(text: string): { text: string; queue: boolean } {

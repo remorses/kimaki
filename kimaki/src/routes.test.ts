@@ -9,16 +9,25 @@ test('suffixes, shell and commands', () => {
     'fix the test',
     'fix the test. queue',
     'fix the test\nqueue',
+    'fix the test. q',
+    'fix the test! Q',
+    'fix the test\nq',
+    'fix the test. Q.',
+    'read the faq',
+    'tell me about Iraq',
     'queue',
+    'q',
     'what is this? btw',
     'what is this\nbtw',
     'what is this. btw queue',
+    'what is this. btw q',
     'btw fix this',
     'hello btw',
     '!pnpm test',
     '!',
     '/review the auth module',
     '/review. queue',
+    '/review. Q',
     '   ',
   ]
   expect(Object.fromEntries(inputs.map((content) => [content, parseTextMessage({ content })]))).toMatchInlineSnapshot(`
@@ -35,6 +44,12 @@ test('suffixes, shell and commands', () => {
         "name": "review",
         "queue": false,
       },
+      "/review. Q": {
+        "arguments": "",
+        "kind": "command",
+        "name": "review",
+        "queue": true,
+      },
       "/review. queue": {
         "arguments": "",
         "kind": "command",
@@ -50,7 +65,24 @@ test('suffixes, shell and commands', () => {
         "text": "fix the test",
       },
       "fix the test
+    q": {
+        "kind": "queue",
+        "text": "fix the test",
+      },
+      "fix the test
     queue": {
+        "kind": "queue",
+        "text": "fix the test",
+      },
+      "fix the test! Q": {
+        "kind": "queue",
+        "text": "fix the test",
+      },
+      "fix the test. Q.": {
+        "kind": "queue",
+        "text": "fix the test",
+      },
+      "fix the test. q": {
         "kind": "queue",
         "text": "fix the test",
       },
@@ -62,9 +94,22 @@ test('suffixes, shell and commands', () => {
         "kind": "steer",
         "text": "hello btw",
       },
+      "q": null,
       "queue": null,
+      "read the faq": {
+        "kind": "steer",
+        "text": "read the faq",
+      },
+      "tell me about Iraq": {
+        "kind": "steer",
+        "text": "tell me about Iraq",
+      },
       "what is this
     btw": {
+        "kind": "btw",
+        "text": "what is this",
+      },
+      "what is this. btw q": {
         "kind": "btw",
         "text": "what is this",
       },

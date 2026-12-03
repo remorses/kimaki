@@ -78,7 +78,7 @@ Kimaki adds a layer of orchestration features on top of OpenCode. The ones worth
 
 ## How messages reach a session
 
-A message you send during an active run **interrupts** it. Kimaki cancels pending questions and permission prompts, stops the current run, and sends your message, so the agent picks up your new input right away. To wait for the run to finish instead, end the message with `. queue` or use `/queue`. See [Message Handling](https://kimaki.dev/docs/core-concepts/message-handling).
+A message you send during an active run **interrupts** it. Kimaki cancels pending questions and permission prompts, stops the current run, and sends your message, so the agent picks up your new input right away. To wait for the run to finish instead, end the message with `. queue` (or the short `. q`) or use `/queue`. See [Message Handling](https://kimaki.dev/docs/core-concepts/message-handling).
 
 ## Setup
 

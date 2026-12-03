@@ -33,6 +33,7 @@ There are two ways to queue, with the same result:
 
 - **`/queue message:<text>`**: queues the text.
 - **`queue` suffix**: end any message with punctuation plus `queue`. Supported forms are `. queue`, `! queue`, `? queue`, `, queue`, a trailing `queue.`, or `queue` on its own last line.
+- **`q` suffix**: the short alias of `queue`, in the same forms: `fix the test. q` or `q` on its own last line. Case does not matter, so `Q` works too. A word that only ends in q, like `faq`, is not a suffix.
 
 The suffix is removed before the prompt reaches the agent, so `fix the test. queue` is sent as `fix the test`. Attachments on the message are queued with it.
 

@@ -268,7 +268,7 @@ test('CLI help documents the supported P7 commands', async () => {
         -d, --project <path>            Project directory of the new thread
         --thread <id>                   Continue this thread (ID or URL)
         -s, --session <id>              Continue this session: session ID, thread ID or thread URL
-        -p, --prompt <text>             Prompt; thread suffixes . queue and . btw are supported (required)
+        -p, --prompt <text>             Prompt; thread suffixes . queue (. q) and . btw are supported (required)
         -f, --file <path>               Attach a local file (repeatable)
         -n, --name <text>               Thread name
         --agent <name>                  Agent ID

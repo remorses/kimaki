@@ -320,7 +320,7 @@ export function baseInstructions({
 
       A plain message to a busy thread **interrupts** its current run. \`kimaki send\` has no queue flag. Instead, end the prompt with a suffix. Suffixes work in Discord messages and in \`kimaki send --thread/--session\` prompts. Put them after punctuation (\`.\`, \`!\`, \`?\`, \`,\`, \`;\`, \`:\`) or on their own last line. Case does not matter. Kimaki strips the suffix before sending the prompt.
 
-      - \`. queue\`: wait until the current run finishes, then send the prompt to the same session.
+      - \`. queue\` (or the short \`. q\`): wait until the current run finishes, then send the prompt to the same session.
       - \`. btw\`: fork the session now into a new \`btw:\` thread with this prompt. The source session keeps running.
 
       \`. btw\` needs an existing thread with a session. With \`kimaki send --channel\` it does not fork. The fork thread only shows in a user's sidebar if you pass \`--user\`.
@@ -940,7 +940,7 @@ function voiceCallReference({
     - --prompt '/name ...' runs the OpenCode command with that name, for example /review.
     ${agents.length > 0 ? `\nAgents for --agent:\n${agentList}\n` : ''}
     Follow-ups to an existing thread. A plain prompt to a busy thread interrupts its current run. End the prompt with a suffix to change that:
-    - ". queue": run it after the current run finishes, in the same thread. Use it when the thread may be busy.
+    - ". queue" (or the short ". q"): run it after the current run finishes, in the same thread. Use it when the thread may be busy.
     - ". btw": fork the thread now into a new side thread with this prompt. The original thread keeps running.
 
     \`\`\`bash

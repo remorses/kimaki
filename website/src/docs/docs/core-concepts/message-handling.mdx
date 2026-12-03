@@ -35,7 +35,7 @@ The session keeps its agent, model, and history. Only the running step stops; th
 
 ## Queued messages wait
 
-A message that ends with `. queue` (or a line with only `queue`), and every `/queue`, waits until the current run finishes. Kimaki confirms it with:
+A message that ends with `. queue` or `. q` (or a line with only `queue` or `q`), and every `/queue`, waits until the current run finishes. Kimaki confirms it with:
 
 ```
 -# Queued at position 1. Delete the original message to remove it, or use /clear-queue position:1

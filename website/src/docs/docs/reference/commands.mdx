@@ -92,7 +92,7 @@ Kimaki reads the agents, commands, and skills of your projects from OpenCode and
 | ------------------------- | ----------------------------------------------------------------------------------------- |
 | plain message             | Interrupts the current run and sends your message ([docs](../core-concepts/message-handling)) |
 | `!<command>`              | Runs a shell command in the session folder. Does not interrupt the agent ([docs](../features/shell-commands)) |
-| `... . queue`             | Queues the message for after the current run ([docs](../features/queue))                  |
+| `... . queue` or `... . q` | Queues the message for after the current run ([docs](../features/queue))                 |
 | `... . btw`               | Forks the context into a side thread ([docs](../features/btw))                            |
 | `/<command> args`         | Runs an OpenCode command when the project has it, else sends the text as a prompt          |
 | voice message             | Transcribed, then routed like text ([docs](../features/voice))                            |
@@ -175,7 +175,7 @@ kimaki send --channel <channel-id> --prompt 'daily report' --send-at '0 9 * * 1-
 | `-d, --project <path>`     | Project directory of the new thread                                         |
 | `--thread <id>`            | Continue this thread (ID or URL)                                            |
 | `-s, --session <id>`       | Continue this session: session ID, thread ID or thread URL                  |
-| `-p, --prompt <text>`      | Prompt; thread suffixes . queue and . btw are supported                     |
+| `-p, --prompt <text>`      | Prompt; thread suffixes . queue (. q) and . btw are supported               |
 | `-f, --file <path>`        | Attach a local file (repeatable)                                            |
 | `-n, --name <text>`        | Thread name                                                                 |
 | `--agent <name>`           | Agent ID                                                                    |

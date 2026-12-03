@@ -410,7 +410,7 @@ or the bot created it. Then:
 | `!cmd. queue` | queued shell |
 | `text. btw` / last line `btw` | fork into `btw:` thread now |
 | `text. btw queue` | fork after current run |
-| `text. queue` / last line `queue` | queue after current run |
+| `text. queue` / `text. q` / last line `queue` or `q` | queue after current run |
 | leading `/command args` matching a registered OpenCode command | `session.command` |
 | leading `@otheruser` | context-only (`noReply`) |
 | anything else | interrupt + prompt |
