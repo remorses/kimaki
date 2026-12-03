@@ -27,6 +27,7 @@ import {
   type ModelChoice,
   type PromptFile,
 } from './bot.ts'
+import { noteWorkerStarted } from './coordinator.ts'
 import { ConfigError, DbError, DiscordError, OpenCodeError, OpenCodeUnavailableError } from './errors.ts'
 import { asSubtext, SILENT_MESSAGE_FLAGS } from './format-parts.ts'
 import { createLogger } from './logger.ts'
@@ -553,6 +554,7 @@ export async function startSession(
     ? await prompt(bot, { ...base, text: route.text, delivery: 'steer' })
     : await runInSession(bot, { ...base, directory, route })
   if (sent instanceof Error) return sent
+  void noteWorkerStarted(bot, { sender, sessionId: session.id, threadId: thread.id, title: threadName })
   return { threadId: thread.id, sessionId: session.id }
 }
 
@@ -975,5 +977,6 @@ export async function forkBtw(
     sender,
   })
   if (sent instanceof Error) return sent
+  void noteWorkerStarted(bot, { sender, sessionId: forked.id, threadId: thread.id, title: thread.name })
   return { threadId: thread.id, sessionId: forked.id }
 }

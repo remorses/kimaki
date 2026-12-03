@@ -1010,6 +1010,21 @@ export function toolParts({
   ]
 }
 
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// The `when` of a step that follows a tool call of the turn started by `marker`: that call is the
+// newest one in the prompt. A silent note that arrived during the call (<session-started>,
+// coordinator.ts) is then the latest user text instead of the marker.
+export function afterToolCall({ marker, toolCallId }: { marker: string; toolCallId: string }): NonNullable<DeterministicMatcher['when']> {
+  const id = escapeRegex(toolCallId)
+  return {
+    latestUserTextRegex: `${escapeRegex(marker)}|^<session-started `,
+    rawPromptRegex: `"toolCallId":"${id}"(?![\\s\\S]*"toolCallId":"(?!${id}"))`,
+  }
+}
+
 // Each step of a scripted turn matches on the tool call id of the previous
 // step, which is in the raw prompt only after that tool ran.
 export function scriptedTurn({
@@ -1021,22 +1036,20 @@ export function scriptedTurn({
   steps: Array<{ id: string; tool: string; input: ToolInput }>
   finalText: string
 }): DeterministicMatcher[] {
-  const toolMatchers = steps.map((step, index): DeterministicMatcher => {
-    const previous = steps[index - 1]
-    return {
-      id: `${marker}-${step.id}`,
-      priority: 100 + index,
-      when: { latestUserTextIncludes: marker, ...(previous && { rawPromptIncludes: previous.id }) },
-      then: { parts: toolParts({ toolCallId: step.id, toolName: step.tool, input: step.input }) },
-    }
-  })
-  const last = steps[steps.length - 1]
+  const after = (previous: { id: string } | undefined) =>
+    previous ? afterToolCall({ marker, toolCallId: previous.id }) : { latestUserTextIncludes: marker }
+  const toolMatchers = steps.map((step, index): DeterministicMatcher => ({
+    id: `${marker}-${step.id}`,
+    priority: 100 + index,
+    when: after(steps[index - 1]),
+    then: { parts: toolParts({ toolCallId: step.id, toolName: step.tool, input: step.input }) },
+  }))
   return [
     ...toolMatchers,
     {
       id: `${marker}-final`,
       priority: 100 + steps.length,
-      when: { latestUserTextIncludes: marker, ...(last && { rawPromptIncludes: last.id }) },
+      when: after(steps[steps.length - 1]),
       then: { parts: textParts(finalText) },
     },
   ]

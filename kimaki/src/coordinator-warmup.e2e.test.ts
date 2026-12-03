@@ -11,6 +11,7 @@ import { send } from './prompt.ts'
 import {
   TEST_MODEL,
   TEST_USER_ID,
+  afterToolCall,
   isFooter,
   seedProjectChannel,
   startOpencodeTestServer,
@@ -55,7 +56,7 @@ function delegate({ marker, worker, channelId }: { marker: string; worker: strin
       when: { latestUserTextIncludes: marker },
       then: { parts: toolParts({ toolCallId: `${marker}-call`, toolName: 'shell', input: { command, description: 'Start the worker', hasSideEffect: true } }) },
     },
-    { id: `${marker}-idle`, priority: 101, when: { latestUserTextIncludes: marker, rawPromptIncludes: `${marker}-call` }, then: { parts: [...bigText('IDLE')] } },
+    { id: `${marker}-idle`, priority: 101, when: afterToolCall({ marker, toolCallId: `${marker}-call` }), then: { parts: [...bigText('IDLE')] } },
   ]
 }
 
@@ -133,6 +134,7 @@ test('the coordinator stays warm while its worker runs, then compacts', async ()
       "synthetic",
       "user",
       "assistant",
+      "synthetic",
       "assistant",
       "idle",
       "synthetic",

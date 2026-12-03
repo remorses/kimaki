@@ -9,6 +9,9 @@
 //   user prompt in a thread ─▶ silent <thread-prompt> note right away, so the coordinator
 //                              knows every message the user sends to its workers
 //
+//   coordinator's `kimaki send` starts a thread ─▶ silent <session-started> note right away, so the
+//                              coordinator knows the thread when the command output is lost
+//
 // Who sent the prompt is in its metadata (`sender`, prompt.ts), read from the
 // run's messages: no state of its own. The note is a synthetic inbox item, like
 // OpenCode's own subagent completion (core/src/session/subagent-completion.ts):
@@ -189,6 +192,34 @@ export async function noteThreadPrompt(
   )
   if (sent instanceof Error) return logger.warn(`thread prompt of ${sessionId} to ${target}`, sent)
   logger.log(`noted thread prompt of ${sessionId} in coordinator ${target}`)
+}
+
+// A coordinator's `kimaki send` started a new thread (a worker or a btw fork). The command prints
+// the thread too, but a user message interrupts the coordinator's shell call and that output is
+// lost: without this note the coordinator started the same worker a second time.
+export async function noteWorkerStarted(
+  bot: Bot,
+  { sender, sessionId, threadId, title }: { sender: Sender | undefined; sessionId: string; threadId: string; title: string },
+): Promise<void> {
+  if (!sender?.sessionId || !coordinatorModeUsed(bot)) return
+  const target = await coordinatorOf(bot, sender.sessionId)
+  if (!target || target === sessionId) return
+  const note = [
+    `<session-started sessionID="${sessionId}" threadID="${threadId}" title="${escapeAttribute(title)}">`,
+    `Your \`kimaki send\` started this thread, also when the command was interrupted or printed nothing. Never start it a second time: send new input to it as a follow-up (kimaki send --thread ${threadId}).`,
+    '</session-started>',
+  ].join('\n')
+  const sent = await oc(bot, 'session.synthetic', (client) =>
+    client.session.synthetic({
+      sessionID: target,
+      text: note,
+      description: `${title} started`,
+      metadata: { source: 'kimaki-session-started', sessionID: sessionId, threadID: threadId },
+      resume: false,
+    }),
+  )
+  if (sent instanceof Error) return logger.warn(`start of ${sessionId} to ${target}`, sent)
+  logger.log(`noted start of ${sessionId} in coordinator ${target}`)
 }
 
 // No channel in coordinator mode: no note to send, so no OpenCode reads.

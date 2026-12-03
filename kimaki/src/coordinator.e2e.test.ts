@@ -85,6 +85,20 @@ beforeAll(async () => {
         }),
         { id: 'bounded-worker', priority: 100, when: { latestUserTextIncludes: 'boundedwait-job-marker' }, then: { parts: textParts('Bounded job done.'), defaultPartDelayMs: 100 } },
         { id: 'woken-by-bounded', priority: 345, when: { latestUserTextRegex: '<session-finished[\\s\\S]*Bounded job done' }, then: { parts: textParts('The bounded job finished.') } },
+        // The user interrupts this shell call while it waits for the slow worker.
+        ...scriptedTurn({
+          marker: 'interrupted-send-marker',
+          steps: [{
+            id: 'call-send-interrupted',
+            tool: 'shell',
+            input: {
+              command: `kimaki send --channel ${twin.channelId} --name 'Interrupted task' --prompt 'slow-job-marker interrupted job' --parent-session "$OPENCODE_SESSION_ID" --wait 5`,
+              description: 'Start the worker and wait',
+              hasSideEffect: true,
+            },
+          }],
+          finalText: 'IDLE',
+        }),
         // Slow enough that the delegating run ends first: the note then wakes an idle coordinator.
         { id: 'worker', priority: 100, when: { latestUserTextIncludes: 'worker-marker' }, then: { parts: textParts('Job done in the worker.'), defaultPartDelayMs: 300 } },
         // A worker that uploads a screenshot; session read lists its URL, the note does not.
@@ -227,6 +241,14 @@ test('a worker started with --parent-session gets a thread and wakes the coordin
   expect(workerRoles).toHaveLength(1)
   expect(workerRoles[0]).toContain(`## worker of a coordinator`)
   expect(workerRoles[0]).toContain(`kimaki session read ${channelId}`)
+  // The coordinator knows the thread it started even when the output of its `kimaki send` is lost (interrupt).
+  const coordinatorMessages = await (await server.client()).message.list({ sessionID: bot.store.getState().roots[channelId]!, order: 'desc', limit: 30 })
+  const started = coordinatorMessages.data.flatMap((message) => (message.type === 'synthetic' && message.text.startsWith('<session-started') ? [message.text] : []))
+  expect(started.map((text) => text.replaceAll(thread.id, 'worker-thread').replace(/ses_\w+/g, 'ses_worker')).join('\n\n')).toMatchInlineSnapshot(`
+    "<session-started sessionID="ses_worker" threadID="worker-thread" title="Worker task">
+    Your \`kimaki send\` started this thread, also when the command was interrupted or printed nothing. Never start it a second time: send new input to it as a follow-up (kimaki send --thread worker-thread).
+    </session-started>"
+  `)
 })
 
 test('a btw fork of a worker sent with --parent-session wakes the coordinator when done', async () => {
@@ -317,7 +339,11 @@ test('a run the user prompts in a worker thread: a silent prompt note, then a sh
     },
   })
   expect(notes.map((text) => usageless(text.replaceAll(worker.id, 'worker-thread').replace(/ses_\w+/g, 'ses_worker'))).join('\n\n')).toMatchInlineSnapshot(`
-    "<session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Worker task" context="N tokens" duration="Ns" prompt="yours">
+    "<session-started sessionID="ses_worker" threadID="worker-thread" title="Worker task">
+    Your \`kimaki send\` started this thread, also when the command was interrupted or printed nothing. Never start it a second time: send new input to it as a follow-up (kimaki send --thread worker-thread).
+    </session-started>
+
+    <session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Worker task" context="N tokens" duration="Ns" prompt="yours">
     Job done in the worker.
     More: kimaki session read ses_worker
     The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#worker-thread> once. Otherwise reply exactly IDLE.
@@ -392,7 +418,7 @@ test('a worker started with --wait answers through the wait, with no note', asyn
   for (let i = 0; i < 10; i++) {
     await new Promise((resolve) => setTimeout(resolve, 20))
     const inbox = await client.session.inbox.list({ sessionID: root })
-    expect(inbox.filter((item) => item.type === 'synthetic' && item.payload.text.includes('Waited task'))).toHaveLength(0)
+    expect(inbox.filter((item) => item.type === 'synthetic' && item.payload.text.startsWith('<session-finished') && item.payload.text.includes('Waited task'))).toHaveLength(0)
   }
 
   const text = (await discord.channel(channelId).text()).replaceAll(thread.id, 'worker-thread')
@@ -400,7 +426,7 @@ test('a worker started with --wait answers through the wait, with no note', asyn
   expect(text.slice(text.lastIndexOf('[reply to tommy: Take a while'))).toMatchInlineSnapshot(`"*"`)
   expect(await discord.channel(channelId).getThreads()).toHaveLength(threads + 1)
   const messages = await client.message.list({ sessionID: root, order: 'desc', limit: 20 })
-  expect(messages.data.some((message) => message.type === 'synthetic' && JSON.stringify(message).includes('Waited task'))).toBe(false)
+  expect(messages.data.some((message) => message.type === 'synthetic' && message.text.startsWith('<session-finished') && message.text.includes('Waited task'))).toBe(false)
 })
 
 test('a worker that outlives a bounded --wait wakes the coordinator with a note', async () => {
@@ -417,6 +443,38 @@ test('a worker that outlives a bounded --wait wakes the coordinator with a note'
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
   expect(server.model.requests.some((request) => request.raw.includes('is still running after 0.1s'))).toBe(true)
+})
+
+test('a user message interrupts a running kimaki send: the coordinator still knows the thread it started', async () => {
+  const { discord, channelId } = twin
+  const footers = (await discord.channel(channelId).getMessages()).filter(isFooter).length
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Start it interrupted-send-marker' })
+  const thread = await waitFor({
+    label: 'interrupted worker thread',
+    check: async () => (await discord.channel(channelId).getThreads()).find((candidate) => candidate.name === 'Interrupted task') ?? null,
+  })
+  // The worker still runs and the shell call still waits for it: this message interrupts the call, its output is lost.
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'One more thing hello-marker late-marker' })
+  // The late answer, then the worker ends and wakes the coordinator.
+  await waitForFooter({ discord, threadId: channelId, count: footers + 2 })
+
+  const text = await discord.channel(channelId).text()
+  expect(text.slice(text.lastIndexOf('Start it interrupted-send-marker'))).toMatchInlineSnapshot(`
+    "Start it interrupted-send-marker
+    --- from: assistant (TestBot)
+    -# ┣ shell _Start the worker and wait_
+    --- from: user (tommy)
+    One more thing hello-marker late-marker
+    --- from: assistant (TestBot)
+    Hello from the coordinator.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    The slow job finished.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+  const request = server.model.requests.findLast((item) => item.latestUserText.includes('late-marker'))
+  // The note comes before the user message, and it is the only place that names the thread (its ID attribute and the follow-up hint).
+  expect(request?.raw).toContain('title=\\"Interrupted task\\">')
+  expect(request?.raw.split(thread.id).length).toBe(3)
 })
 
 test('another thread of the channel wakes the coordinator with a short note; it stays quiet', async () => {
