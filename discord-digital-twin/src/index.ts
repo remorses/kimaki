@@ -551,6 +551,16 @@ export class DigitalDiscord {
     })
   }
 
+  // A user deletes a channel in the Discord UI: CHANNEL_DELETE, then REST
+  // calls for it answer 404 Unknown Channel.
+  async simulateChannelDelete({ channelId }: { channelId: string }): Promise<void> {
+    if (!this.server) {
+      throw new Error('Server not started')
+    }
+    const channel = await this.prisma.channel.delete({ where: { id: channelId } })
+    this.server.gateway.broadcast(GatewayDispatchEvents.ChannelDelete, channelToAPI(channel))
+  }
+
   async simulateUserMessageEdit({
     messageId,
     channelId,

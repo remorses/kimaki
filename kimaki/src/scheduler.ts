@@ -35,6 +35,7 @@ import type { InteractionRoutes } from './interaction-context.ts'
 import { createLogger } from './logger.ts'
 import type { SendInput } from './lock-routes.ts'
 import { send } from './prompt.ts'
+import { liveProject } from './sessions.ts'
 import * as schema from './schema.ts'
 import { parseFutureUtc, runDueWakes } from './sleeps.ts'
 
@@ -428,9 +429,11 @@ export async function createTask(bot: Bot, { send: input, options }: { send: Sen
       if (!channelId) return null
       return projectOf(bot, channelId)
     }
-    return bot.db.query.channel_directories
+    const row = await bot.db.query.channel_directories
       .findFirst({ where: input.channelId ? { channel_id: input.channelId } : { directory: path.resolve(input.project!) } })
       .catch((cause) => new DbError({ operation: 'resolve routine project', cause }))
+    if (row instanceof Error || !row) return row
+    return liveProject(bot, row)
   })()
   if (project instanceof Error) return project
   if (!project) return new ConfigError({ reason: 'Schedule routines on the machine that owns the channel (no local project for it)' })

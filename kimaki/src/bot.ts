@@ -68,6 +68,8 @@ export type Bot = {
   token: string
   // bot_tokens.app_id of these credentials: key of the global_models row.
   appId: string
+  // --machine-name, else the hostname: names this machine's "Kimaki <machine>" category.
+  machine: string
   // OpenCode's SQLite file, source of the ChatGPT credential for voice transcription.
   opencodeDbFile: string
   transcriptionBaseUrls: TranscriptionBaseUrls

@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { API } from '@discordjs/core/http-only'
 import { ChannelType, REST, type RESTPostAPIGuildChannelJSONBody } from 'discord.js'
+import * as orm from 'drizzle-orm'
 
 import type { KimakiDb } from './db.ts'
 import { ConfigError, DbError, DiscordError } from './errors.ts'
@@ -110,16 +111,7 @@ async function ensureCategory({
 
 export type ProjectChannel = { channelId: string; name: string; directory: string; created: boolean }
 
-// Idempotent: a directory already mapped in this guild returns its channel.
-export async function addProjectChannel({
-  api,
-  db,
-  guildId,
-  directory,
-  name,
-  topic,
-  machine,
-}: {
+type ChannelOptions = {
   api: API
   db: KimakiDb
   guildId: string
@@ -128,13 +120,71 @@ export async function addProjectChannel({
   topic?: string
   // Names a new category and tells this machine's channels apart.
   machine: string
-}): Promise<DbError | DiscordError | ProjectChannel> {
+}
+
+// Idempotent: a directory already mapped in this guild returns its channel.
+export async function addProjectChannel(options: ChannelOptions): Promise<DbError | DiscordError | ProjectChannel> {
+  const { db, guildId, directory } = options
   const existing = await db.query.channel_directories
     .findFirst({ where: { directory, guild_id: guildId, channel_type: 'text' } })
     .catch((e) => new DbError({ operation: 'read channel_directories', cause: e }))
   if (existing instanceof Error) return existing
   if (existing) return { channelId: existing.channel_id, name: '', directory, created: false }
 
+  const channel = await createChannel(options)
+  if (channel instanceof Error) return channel
+  const saved = await db
+    .insert(schema.channel_directories)
+    .values({ channel_id: channel.id, directory, channel_type: 'text', guild_id: guildId })
+    .catch((e) => new DbError({ operation: 'insert channel_directories', cause: e }))
+  if (saved instanceof Error) return saved
+  return { channelId: channel.id, name: channel.name, directory, created: true }
+}
+
+// The project channel of a mapped directory was deleted in Discord: a new
+// channel in this machine's category takes over its row. The row keeps its
+// channel settings and routines, so they move to the new channel ID.
+export async function replaceProjectChannel({
+  api,
+  db,
+  guildId,
+  channelId,
+  directory,
+  machine,
+}: {
+  api: API
+  db: KimakiDb
+  guildId: string
+  channelId: string
+  directory: string
+  machine: string
+}): Promise<DbError | DiscordError | ProjectChannel> {
+  const channel = await createChannel({ api, db, guildId, directory, machine })
+  if (channel instanceof Error) return channel
+  // Parent row first: with foreign keys on, onUpdate cascade already moves the
+  // children and their updates match nothing; with them off, they move here.
+  const moved = await db
+    .batch([
+      db.update(schema.channel_directories).set({ channel_id: channel.id }).where(orm.eq(schema.channel_directories.channel_id, channelId)),
+      ...CHANNEL_SETTINGS.map((table) => db.update(table).set({ channel_id: channel.id }).where(orm.eq(table.channel_id, channelId))),
+    ])
+    .catch((e) => new DbError({ operation: 'move channel_directories', cause: e }))
+  if (moved instanceof Error) return moved
+  return { channelId: channel.id, name: channel.name, directory, created: true }
+}
+
+// Tables keyed by a project channel ID.
+const CHANNEL_SETTINGS = [
+  schema.channel_models,
+  schema.channel_agents,
+  schema.channel_worktrees,
+  schema.channel_verbosity,
+  schema.channel_mention_mode,
+  schema.channel_coordinator,
+  schema.scheduled_tasks,
+] as const
+
+async function createChannel({ api, db, guildId, directory, name, topic, machine }: ChannelOptions): Promise<DbError | DiscordError | { id: string; name: string }> {
   const channels = await api.guilds
     .getChannels(guildId)
     .catch((e) => new DiscordError({ operation: 'list guild channels', cause: e }))
@@ -157,12 +207,7 @@ export async function addProjectChannel({
     .createChannel(guildId, body)
     .catch((e) => new DiscordError({ operation: 'create channel', cause: e }))
   if (channel instanceof Error) return channel
-  const saved = await db
-    .insert(schema.channel_directories)
-    .values({ channel_id: channel.id, directory, channel_type: 'text', guild_id: guildId })
-    .catch((e) => new DbError({ operation: 'insert channel_directories', cause: e }))
-  if (saved instanceof Error) return saved
-  return { channelId: channel.id, name: channel.name ?? body.name, directory, created: true }
+  return { id: channel.id, name: channel.name ?? body.name }
 }
 
 // This machine's voice channel in a guild: one per machine, with no category

@@ -216,6 +216,7 @@ export function registerStartCommand(cli: Goke) {
         dataDir,
         token: credentials.token,
         appId: credentials.appId,
+        machine,
         discordRestUrl: restApiUrl(credentials),
         lock,
         opencodeServiceFile: process.env['KIMAKI_OPENCODE_SERVICE_FILE'],

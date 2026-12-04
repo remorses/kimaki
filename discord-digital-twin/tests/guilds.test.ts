@@ -6,7 +6,9 @@ import { describe, test, expect, beforeAll, afterAll } from 'vitest'
 import {
   ChannelType,
   Client,
+  DiscordAPIError,
   GatewayIntentBits,
+  RESTJSONErrorCodes,
   TextChannel,
   Role,
 } from 'discord.js'
@@ -207,5 +209,15 @@ describe('guild management routes', () => {
       .sort((a, b) => a!.rawPosition - b!.rawPosition)
       .map((channel) => channel!.name)
     expect([...order.values()]).toEqual(['third', 'second', 'first'])
+  })
+
+  test('simulateChannelDelete emits channelDelete and the channel answers 404', async () => {
+    const guild = await client.guilds.fetch(discord.guildId)
+    const created = await guild.channels.create({ name: 'deleted-in-ui', type: ChannelType.GuildText })
+    const deleted = new Promise<string>((resolve) => client.once('channelDelete', (channel) => resolve(channel.id)))
+    await discord.simulateChannelDelete({ channelId: created.id })
+    expect(await deleted).toBe(created.id)
+    const fetched = await client.channels.fetch(created.id).catch((error: DiscordAPIError) => error.code)
+    expect(fetched).toBe(RESTJSONErrorCodes.UnknownChannel)
   })
 })

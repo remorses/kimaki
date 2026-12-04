@@ -6,7 +6,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { SessionMetadata } from '@opencode/client'
-import type { TextChannel } from 'discord.js'
+import { API } from '@discordjs/core/http-only'
+import { DiscordAPIError, RESTJSONErrorCodes, type TextChannel } from 'discord.js'
 import * as orm from 'drizzle-orm'
 
 import {
@@ -33,6 +34,7 @@ import { asSubtext, SILENT_MESSAGE_FLAGS } from './format-parts.ts'
 import { createLogger } from './logger.ts'
 import type { OpenCodeClient, OpencodeEndpoint } from './opencode-server.ts'
 import { logPrompt, prompt, runInSession, type Sender } from './prompt.ts'
+import { replaceProjectChannel } from './project.ts'
 import { formatEcho, formatEchoReply } from './queue.ts'
 import type { Route } from './routes.ts'
 import * as schema from './schema.ts'
@@ -769,7 +771,38 @@ export async function channelForDirectory(bot: Bot, directory: string) {
   )
   const project = projects.find((_, index) => matches[index])
   if (!project) return new ConfigError({ reason: `No project channel for ${directory}. Pass --channel.` })
-  return project.channel_id
+  const live = await liveProject(bot, project)
+  if (live instanceof Error) return live
+  return live.channel_id
+}
+
+// A project row with a channel that still exists in Discord. A text channel the
+// user deleted gets a new one for the same directory, and the row moves to it.
+export async function liveProject<T extends { channel_id: string; directory: string; channel_type: string; guild_id: string | null }>(
+  bot: Bot,
+  project: T,
+): Promise<DbError | DiscordError | T> {
+  const fetched = await bot.discord.channels
+    .fetch(project.channel_id)
+    .catch((cause) => new DiscordError({ operation: `fetch channel ${project.channel_id}`, cause }))
+  if (!(fetched instanceof Error)) return project
+  const deleted = fetched.cause instanceof DiscordAPIError && fetched.cause.code === RESTJSONErrorCodes.UnknownChannel
+  if (!deleted || project.channel_type !== 'text' || !project.guild_id) return fetched
+  const replaced = await replaceProjectChannel({
+    api: new API(bot.discord.rest),
+    db: bot.db,
+    guildId: project.guild_id,
+    channelId: project.channel_id,
+    directory: project.directory,
+    machine: bot.machine,
+  })
+  if (replaced instanceof Error) return replaced
+  const old = project.channel_id
+  const moved = <V>(record: Readonly<Record<string, V>>) =>
+    Object.fromEntries(Object.entries(record).map(([id, value]) => [id === old ? replaced.channelId : id, value]))
+  bot.store.setState((state) => ({ verbosity: moved(state.verbosity), coordinator: moved(state.coordinator) }))
+  logger.log(`channel ${old} of ${project.directory} was deleted; replaced by ${replaced.channelId}`)
+  return { ...project, channel_id: replaced.channelId }
 }
 
 // Binds an existing session of the channel's project to a new thread.

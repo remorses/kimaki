@@ -21,7 +21,7 @@ import { installShim, type LockServer } from './lock-server.ts'
 import { createLogger } from './logger.ts'
 import { createCoordinatorNotes } from './coordinator.ts'
 import { installPluginShim, watchOpencode, type OpencodeEndpoint } from './opencode-server.ts'
-import { countUserProjects } from './project.ts'
+import { countUserProjects, defaultMachineName } from './project.ts'
 import { createScheduler, systemClock, type Clock } from './scheduler.ts'
 import { createEventRecorder, syncSessionTranscript } from './session-events.ts'
 import { channelDefaults, createPluginWait, refreshCliContext } from './sessions.ts'
@@ -40,6 +40,8 @@ export type StartBotOptions = {
   token: string
   // Credentials.appId; must have a bot_tokens row.
   appId: string
+  // --machine-name. Default: defaultMachineName().
+  machine?: string
   // Bound by the caller before migration and onboarding; startBot owns it from here.
   lock: LockServer
   // discord.js REST `api` URL: gateway-proxy in gateway mode, the digital twin
@@ -210,6 +212,7 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
     supervised: lock.supervised,
     token: options.token,
     appId: options.appId,
+    machine: options.machine ?? defaultMachineName(),
     opencodeDbFile: options.opencodeDbFile,
     transcriptionBaseUrls: options.transcriptionBaseUrls ?? {},
     realtimeBaseUrls: options.realtimeBaseUrls ?? {},

@@ -44,7 +44,7 @@ import { discordMessageId, formatEcho, queuedItems } from './queue.ts'
 import { noAnswerError, parseRemoteResult, remoteEnvelope, promptFilePath, REMOTE_TIMEOUT_MS, type RemoteResult } from './remote-send.ts'
 import { parseTextMessage, type Route } from './routes.ts'
 import { allMessages } from './session-events.ts'
-import { addFollowers, ensureSessionMarker, forkBtw, startSession, switchAgent, conversationProject } from './sessions.ts'
+import { addFollowers, ensureSessionMarker, forkBtw, liveProject, startSession, switchAgent, conversationProject } from './sessions.ts'
 import { cancelSleep } from './sleeps.ts'
 import type { ScheduledRun } from './system-prompt.ts'
 import { attachmentsBlock, stripTurnContext, type PromptAttachment, type TurnContext } from './system-prompt.ts'
@@ -648,11 +648,13 @@ export async function send(
     return result ?? { threadId, sessionId: bot.store.getState().roots[threadId]! }
   }
 
-  const project = await bot.db.query.channel_directories
+  const row = await bot.db.query.channel_directories
     .findFirst({ where: input.channelId ? { channel_id: input.channelId } : { directory: path.resolve(input.project!) } })
     .catch((cause) => new DbError({ operation: 'resolve send project', cause }))
+  if (row instanceof Error) return row
+  if (!row) return input.channelId && !localOnly ? remoteSend(bot, input) : new ConfigError({ reason: 'No local project channel for this target' })
+  const project = await liveProject(bot, row)
   if (project instanceof Error) return project
-  if (!project) return input.channelId && !localOnly ? remoteSend(bot, input) : new ConfigError({ reason: 'No local project channel for this target' })
 
   if (input.notifyOnly) {
     const channel = await textChannel(bot, project.channel_id)

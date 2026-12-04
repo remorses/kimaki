@@ -5,6 +5,7 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import os from 'node:os'
 import { createRequire } from 'node:module'
+import { ChannelType, Events } from 'discord.js'
 import { eq } from 'drizzle-orm'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, expect, test } from 'vitest'
@@ -111,4 +112,64 @@ test('session resume finds the project channel when SQLite stores a symlink alia
     restore.close()
     fs.rmSync(path.dirname(alias), { recursive: true, force: true })
   }
+})
+
+test('a deleted project channel is replaced, keeping its settings (#268)', async () => {
+  const directory = path.join(server.projectDirectory, 'deleted-channel')
+  fs.mkdirSync(directory, { recursive: true })
+  const opened = await openDb({ dataDir, migrate: false })
+  if (opened instanceof Error) throw opened
+  await opened.db.insert(schema.channel_directories).values({ channel_id: twin.quietChannelId, directory, channel_type: 'text', guild_id: twin.discord.guildId })
+  await opened.db.insert(schema.channel_models).values({ channel_id: twin.quietChannelId, model_id: 'deterministic-provider/deterministic-v2' })
+  opened.close()
+  const parentOf = async (threadId: string) => {
+    const thread = await twin.discord.thread(threadId).getChannel()
+    return thread?.type === ChannelType.PublicThread ? thread.parent_id ?? null : null
+  }
+  // Deleted in the UI, and the bot saw CHANNEL_DELETE (its cache no longer serves it).
+  const deleteChannel = async (channelId: string) => {
+    const seen = new Promise<void>((resolve) => {
+      const onDelete = (channel: { id: string }) => {
+        if (channel.id !== channelId) return
+        bot.discord.off(Events.ChannelDelete, onDelete)
+        resolve()
+      }
+      bot.discord.on(Events.ChannelDelete, onDelete)
+    })
+    await twin.discord.simulateChannelDelete({ channelId })
+    await seen
+  }
+
+  // send --project: the deleted channel gets a new one before the thread starts.
+  await deleteChannel(twin.quietChannelId)
+  const started = await send(bot, { project: directory, prompt: 'deleted-channel-source' })
+  if (started instanceof Error) throw started
+  if (!started.sessionId) throw new Error('Expected a session')
+  await waitForFooter({ discord: twin.discord, threadId: started.threadId })
+  expect(await twin.discord.thread(started.threadId).text()).toMatchInlineSnapshot(`
+    "--- from: assistant (TestBot)
+    -# » **CLI:** deleted-channel-source
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    ok
+    -# *main ⋅ Ns ⋅ deterministic-v2*"
+  `)
+  const first = await parentOf(started.threadId)
+
+  // session resume resolves the channel from the session folder: same recovery.
+  await deleteChannel(first!)
+  const resumed = JSON.parse((await cli(['session', 'resume', started.sessionId])).stdout)
+  const second = await parentOf(resumed.threadId)
+
+  const check = await openDb({ dataDir, migrate: false })
+  if (check instanceof Error) throw check
+  const rows = await check.db.query.channel_directories.findMany({ where: { directory } })
+  const model = await check.db.query.channel_models.findFirst({ where: { channel_id: second! } })
+  check.close()
+  const [firstChannel, secondChannel] = await Promise.all([twin.discord.channel(first!).getChannel(), twin.discord.channel(second!).getChannel()])
+  expect(firstChannel).toBe(null)
+  expect(secondChannel?.name).toBe('deleted-channel')
+  expect(secondChannel?.type === ChannelType.GuildText && secondChannel.parent_id).toBeTruthy()
+  expect([first, second].includes(twin.quietChannelId)).toBe(false)
+  expect(rows.map((row) => row.channel_id)).toEqual([second])
+  expect(model?.model_id).toBe('deterministic-provider/deterministic-v2')
 })
