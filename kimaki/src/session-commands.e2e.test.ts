@@ -235,13 +235,14 @@ test('/fork forks before a user message into a new thread', async () => {
 
   await discord.thread(source.id).user(TEST_USER_ID).runSlashCommand({ name: 'fork' })
   const { message, select } = await waitForSelectMenu({ discord: twin.discord, channelId: source.id, prefix: 'fork:' })
+  // Newest first: the picker shows the recent turns of a long session (#267).
   expect(select.options.map((option) => option.label)).toMatchInlineSnapshot(`
     [
-      "1. Start first-marker",
-      "2. Then second-marker",
+      "Then second-marker",
+      "Start first-marker",
     ]
   `)
-  const second = select.options[1]!
+  const second = select.options[0]!
   const fork = await newThread(() =>
     discord.thread(source.id).user(TEST_USER_ID).selectMenu({ messageId: message.id, customId: select.custom_id, values: [second.value] }),
   )

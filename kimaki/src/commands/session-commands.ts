@@ -5,7 +5,7 @@
 //   /new-session prompt? files? agent? ─▶ startSession (new thread, no start message;
 //                                         no prompt: run: false, the first thread message runs it)
 //   /resume session (autocomplete)     ─▶ resume (binding moves to the new thread)
-//   /fork ─▶ select a user message      ─▶ fork({ before })
+//   /fork ─▶ select one of the 25 newest user messages ─▶ fork({ before })
 //   /fork-subagent ─▶ select a child    ─▶ fork(child)
 
 import fs from 'node:fs'
@@ -138,7 +138,8 @@ async function forkMenu(bot: Bot, interaction: ChatInputCommandInteraction) {
     client.message.list({ sessionID: sessionId, type: 'user', order: 'desc', limit: MAX_OPTIONS }),
   )
   if (messages instanceof Error) return replyError(interaction, messages)
-  const users = [...messages.data].reverse().flatMap((message) => (message.type === 'user' ? [message] : []))
+  // Newest first, so the picker always covers the recent turns.
+  const users = messages.data.flatMap((message) => (message.type === 'user' ? [message] : []))
   if (users.length === 0) {
     await interaction.editReply({ content: 'No user messages found in this session' })
     return
@@ -150,8 +151,8 @@ async function forkMenu(bot: Bot, interaction: ChatInputCommandInteraction) {
       selectRow({
         customId: `${FORK_PREFIX}${sessionId}`,
         placeholder: 'Select a message to fork from',
-        options: users.map((message, index) => ({
-          label: flat(`${index + 1}. ${stripTurnContext(message.text) || '(attachment)'}`, 100),
+        options: users.map((message) => ({
+          label: flat(stripTurnContext(message.text) || '(attachment)', 100),
           value: message.id,
           description: shortDate(message.time.created),
         })),
