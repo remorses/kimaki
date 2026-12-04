@@ -223,6 +223,7 @@ There is no rigid template. Structure the content in whatever way communicates t
 - **Keep prose short between code blocks.** One or two sentences of explanation, then an example.
 - **Call out common mistakes.** If there is a gotcha the agent will likely hit, warn about it explicitly.
 - **Do not add HTML comments.** Skills are instructions, not generated files. Avoid comments like `<!-- Skill instructions for agents using ... -->`.
+- **Link repo files with full URLs.** A skill is loaded outside its repo (synced to `~/.config`, installed with `npx skills`, served from a website), so `docs/foo.md` or `src/bar.ts` points at nothing. If the project has a deployed docs site, link the page there; Holocron sites serve raw markdown when you add `.md` to a page URL (`https://example.com/docs/foo.md`). Otherwise use the raw GitHub URL: `https://raw.githubusercontent.com/owner/repo/main/docs/foo.md`. Relative paths are only for files shipped inside the skill folder itself.
 
 ## What makes a good skill
 
