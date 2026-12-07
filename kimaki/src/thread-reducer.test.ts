@@ -4,6 +4,7 @@
 import type { JsonValue, V2Event } from '@opencode/client'
 import { expect, test } from 'vitest'
 
+import { splitReplies } from './plugin/coordinator.ts'
 import { emptyView, reduce, shellCallShown, type ThreadEvent } from './thread-reducer.ts'
 import { DEFAULT_PREFS, effectLines, loadFixture, replay, rootSessionId } from './test/replay.ts'
 
@@ -592,4 +593,93 @@ test('shellCallShown: a shell inside execute counts while it runs, with no line 
   expect(shellCallShown(running.view, 'msg_b:call_inner')).toBe(false)
   const done = replay({ view: running.view, events: [progress('evt_done', [read, shellRow('completed')])] })
   expect(shellCallShown(done.view, inner)).toBe(false)
+})
+
+test('splitReplies: each tag at a line start begins a reply part; tags in code or mid-line stay as written', () => {
+  const inputs = [
+    '<reply-to message-id="123"/>Done.',
+    '\n  <reply-to message-id = \'123\' />\n\n# Report\nbody',
+    '<reply-to message-id="123"></reply-to>\nDone.',
+    'Intro.\n<reply-to message-id="1"/>First.\n<reply-to message-id="2"/>\nSecond.',
+    '<reply-to message-id="18957d82-602a-4e2b-b471-837730f3353f"/>Done.',
+    '<reply-to message-id="1"/>\n<reply-to message-id="2"/>Only the second.',
+    '<reply-to message-id="123"/>',
+    'Done. <reply-to message-id="123"/>',
+    '```\n<reply-to message-id="123"/>\n```\n<reply-to message-id="4"/>After code.',
+    '<reply-to id="123"/>Done.',
+  ]
+  expect(inputs.map((text) => splitReplies(text))).toMatchInlineSnapshot(`
+    [
+      [
+        {
+          "replyTo": "123",
+          "text": "Done.",
+        },
+      ],
+      [
+        {
+          "replyTo": "123",
+          "text": "# Report
+    body",
+        },
+      ],
+      [
+        {
+          "replyTo": "123",
+          "text": "Done.",
+        },
+      ],
+      [
+        {
+          "replyTo": null,
+          "text": "Intro.",
+        },
+        {
+          "replyTo": "1",
+          "text": "First.",
+        },
+        {
+          "replyTo": "2",
+          "text": "Second.",
+        },
+      ],
+      [
+        {
+          "replyTo": null,
+          "text": "Done.",
+        },
+      ],
+      [
+        {
+          "replyTo": "2",
+          "text": "Only the second.",
+        },
+      ],
+      [],
+      [
+        {
+          "replyTo": null,
+          "text": "Done. <reply-to message-id="123"/>",
+        },
+      ],
+      [
+        {
+          "replyTo": null,
+          "text": "\`\`\`
+    <reply-to message-id="123"/>
+    \`\`\`",
+        },
+        {
+          "replyTo": "4",
+          "text": "After code.",
+        },
+      ],
+      [
+        {
+          "replyTo": null,
+          "text": "<reply-to id="123"/>Done.",
+        },
+      ],
+    ]
+  `)
 })

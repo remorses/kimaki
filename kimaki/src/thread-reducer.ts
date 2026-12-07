@@ -57,7 +57,7 @@ import {
   type ToolInput,
   type UiMessage,
 } from './format-parts.ts'
-import { IDLE_REPLY } from './plugin/coordinator.ts'
+import { IDLE_REPLY, splitReplies } from './plugin/coordinator.ts'
 import { closePermission, hydratePermissions, showPermission, STATUS, type PendingPermission } from './permissions.ts'
 import { closeForm, formatAnswer, hydrateForms, showForm, withAnswer, type PendingForm } from './questions.ts'
 import { cancelQueued, deliverQueued, enqueueInput, hydrateQueue, promoteQueued, queuedItems, type PendingInput } from './queue.ts'
@@ -493,17 +493,18 @@ function applyRoot(context: Context & { event: V2Event }) {
       return
     }
     case 'session.text.ended': {
-      const text = event.data.text.trim()
       // A coordinator turn with nothing for the user (a note, a started worker) answers IDLE_REPLY: Discord shows nothing.
-      if (!text || text === IDLE_REPLY) return
-      const replyTo = draft.turn?.replyTo ?? null
-      // The reply header already sets the text apart from the tool lines above.
-      emit({ type: 'markdown', text, blankLineBefore: draft.lastKind === 'tool' && !replyTo, replyTo })
-      if (draft.turn) {
-        draft.turn.replyTo = null
-        draft.turn.texted = true
+      for (const part of splitReplies(event.data.text).filter((candidate) => candidate.text !== IDLE_REPLY)) {
+        // A <reply-to> tag picks the message a part answers; the first part still takes the turn's default.
+        const replyTo = part.replyTo ?? draft.turn?.replyTo ?? null
+        // The reply header already sets the text apart from the tool lines above.
+        emit({ type: 'markdown', text: part.text, blankLineBefore: draft.lastKind === 'tool' && !replyTo, replyTo })
+        if (draft.turn) {
+          draft.turn.replyTo = null
+          draft.turn.texted = true
+        }
+        draft.lastKind = 'text'
       }
-      draft.lastKind = 'text'
       return
     }
     case 'session.retry.scheduled':
@@ -789,7 +790,11 @@ export function replayEffects({
   const blocks = messages.flatMap((message): Block[] => {
     if (message.type !== 'assistant') return []
     return message.content.flatMap((part): Block[] => {
-      if (part.type === 'text') return part.text.trim() ? [{ kind: 'text', text: part.text.trim() }] : []
+      if (part.type === 'text') {
+        // A replay posts no replies: only the tags go.
+        const text = splitReplies(part.text).map((reply) => reply.text).join('\n\n')
+        return text ? [{ kind: 'text', text }] : []
+      }
       if (part.type !== 'tool' || part.state.status === 'streaming') return []
       const { input, metadata } = part.state
       const call = { name: part.name, input }

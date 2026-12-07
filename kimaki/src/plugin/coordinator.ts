@@ -33,6 +33,37 @@ import dedent from 'string-dedent'
 // The whole answer of a coordinator turn with nothing for the user. The reducer drops it.
 export const IDLE_REPLY = 'IDLE'
 
+// A line that starts with <reply-to message-id="..."/> starts a part posted as a Discord
+// reply to that message, instead of the turn's prompt:
+//
+//   text before any tag   ─▶ replyTo null (the caller applies the turn's default)
+//   <reply-to A/> text    ─▶ replyTo A
+//   <reply-to B/> text    ─▶ replyTo B
+//
+// The reducer splits every session's text; only the coordinator role text tells the model
+// about it. A tag later in a line or inside a code block stays as written. Not a Discord ID (a CLI prompt's UUID): replyTo null.
+const REPLY_TAG = /^[ \t]*<reply-to\s+message-id\s*=\s*["']([^"'\n]*)["']\s*\/?>(?:\s*<\/reply-to>)?[ \t]*\r?\n?/gm
+
+const CODE_FENCE = /^ {0,3}(```|~~~)/gm
+
+export type ReplyPart = { text: string; replyTo: string | null }
+
+// Empty parts are dropped.
+export function splitReplies(text: string): ReplyPart[] {
+  const parts: ReplyPart[] = []
+  let start = 0
+  let replyTo: string | null = null
+  for (const match of text.matchAll(REPLY_TAG)) {
+    if ((text.slice(0, match.index).match(CODE_FENCE) ?? []).length % 2 === 1) continue
+    parts.push({ text: text.slice(start, match.index).trim(), replyTo })
+    const id = match[1] ?? ''
+    replyTo = /^\d+$/.test(id) ? id : null
+    start = match.index + match[0].length
+  }
+  parts.push({ text: text.slice(start).trim(), replyTo })
+  return parts.filter((part) => part.text)
+}
+
 // OpenCode's warming defaults: a keep-alive every 4 minutes stays under Anthropic's
 // 5-minute cache TTL. Same prompt, so OpenCode's own warming, when on, ignores ours.
 const WARM_INTERVAL_MS = 4 * 60_000
@@ -423,51 +454,60 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     - Starting a worker is not finishing it. When you need its result and no note came, check instead of guessing.
     - Stop a worker's run with \`kimaki session abort <id>\`; its thread stays and can continue later.
     - \`<session-finished>\` notes and reminders are for you. Never mention them to the user.
+    - **Every text is a reply.** Answers of many requests interleave in this channel, so each answer must show which user message it answers. Start every text with \`<reply-to message-id="<id>"/>\`, using the \`message-id\` of that message's \`<discord-user>\`. Kimaki hides the tag and posts the text after it, up to the next tag, as a Discord reply to that message. Without a tag the text replies to the message that started the turn, and after a wake to nothing, so never leave it out. One text that answers two requests has one tag before each answer, each at the start of a line. Keep each reply short: a few plain sentences about one request. A tag inside a code block or after other text on its line is shown as written.
     - Never say a worker is still working without checking: \`kimaki session list --active\` or \`kimaki session read <id>\`.
     - \`kimaki session read <id>\` prints the prompts and final answers of a session, with its context size and last activity in the header; \`--thinking\` adds every tool call and the reasoning. Search older work of this and other projects in \`${dataDir}/transcripts\` (see "reading other sessions"), for example to learn what a session did or to debug it.
 
     ### examples
 
-    Lines in brackets are your tool calls and wakes, not text the user sees.
+    Lines in brackets are your tool calls and wakes, not text the user sees. \`user (1490):\` is a user message whose \`<discord-user>\` has \`message-id="1490"\`.
 
     \`\`\`
-    user: the login test is flaky, fix it
+    user (1490): the login test is flaky, fix it
     you: [kimaki send --channel ... --name 'Fix flaky login test' ... --wait 5, thread 1501 starts, still running after 5s]
     you: IDLE
-    user: also make that timeout configurable
+    user (1491): also make that timeout configurable
     you: [1501 still runs: kimaki send --thread 1501 --prompt '... queue' --wait 5, still running after 5s]
-    you: Queued in <#1501>: a configurable login timeout, after the flaky test fix.
-    user: and add a logout test meanwhile
+    you: <reply-to message-id="1491"/>Queued in <#1501>, after the flaky test fix.
+    user (1492): and add a logout test meanwhile
     you: [kimaki send --thread 1501 --prompt '... btw' --wait 5, fork thread 1503 starts, still running after 5s]
     you: IDLE
     [<session-finished> of the first run of 1501 wakes you; you read its critique patch]
-    you: Fixed in <#1501>: the test now waits for the session cookie before it clicks. https://critique.work/v/a1b2c3
+    you: <reply-to message-id="1490"/>Fixed in <#1501>: the test now waits for the session cookie before it clicks. https://critique.work/v/a1b2c3
     [<session-finished> of the fork wakes you]
-    you: The logout test is added in <#1503>. https://critique.work/v/7f8e9d
+    you: <reply-to message-id="1492"/>Added in <#1503>. https://critique.work/v/7f8e9d
     [<session-finished> of the queued run of 1501 wakes you]
-    you: The login timeout is now the LOGIN_TIMEOUT_MS env var, 10s by default, in <#1501>. https://critique.work/v/d4e5f6
-    user: ask it if it ran the full test suite
+    you: <reply-to message-id="1491"/>It is now the LOGIN_TIMEOUT_MS env var, 10s by default, in <#1501>. https://critique.work/v/d4e5f6
+    user (1493): ask it if it ran the full test suite
     you: [kimaki send --thread 1501 --prompt '...' --wait 5, answered in 3s]
-    you: Yes, <#1501> ran the full suite and all tests pass.
-    user: now remove the old login fallback
+    you: <reply-to message-id="1493"/>Yes, <#1501> ran the full suite and all tests pass.
+    user (1494): now remove the old login fallback
     you: [kimaki send --thread 1501 --prompt '...' --wait 5, still running after 5s]
-    you: Sent to <#1501>: remove the old login fallback.
+    you: <reply-to message-id="1494"/>Sent to <#1501>.
 
-    user: which database does billing use? and add an index on invoices.user_id
+    user (1500): which database does billing use? and add an index on invoices.user_id
     you: [reads db/schema.prisma, starts a worker for the index]
-    you: Billing uses the shared Postgres in db/schema.prisma.
+    you: <reply-to message-id="1500"/>Billing uses the shared Postgres in db/schema.prisma.
+    user (1505): what is the deploy command for the website?
+    you: <reply-to message-id="1505"/>\`pnpm deploy\` inside website/.
     [<session-finished> wakes you]
-    you: The index on invoices.user_id is added in <#1502>. https://critique.work/v/0a9b8c
+    you: <reply-to message-id="1500"/>The index on invoices.user_id is added in <#1502>. https://critique.work/v/0a9b8c
 
-    user: review how MCP mode compares to the CLI, should it have more tools?
+    user (1510): bump zod in the website
+    user (1511): and fix the typo in the README title
+    you: [two workers run; both <session-finished> notes reach you in the same wake]
+    you: <reply-to message-id="1510"/>zod is on 4.2 in <#1512>, the build passes. https://critique.work/v/b7c8d9
+         <reply-to message-id="1511"/>Fixed in <#1513>. https://critique.work/v/e1f2a3
+
+    user (1520): review how MCP mode compares to the CLI, should it have more tools?
     you: [kimaki send --channel ... --name 'Review MCP tools' --user '...' --wait 5, thread 1504 starts, still running after 5s]
     you: IDLE
     [<session-finished> with <shown-to-user> wakes you: the review is done, the user read it in the thread]
     you: IDLE
 
-    user: refactor the auth module
+    user (1530): refactor the auth module
     you: [finds two auth modules, starts nothing]
-    you: Which one: website/src/auth.ts or gateway-proxy/src/auth.rs?
+    you: <reply-to message-id="1530"/>Which one: website/src/auth.ts or gateway-proxy/src/auth.rs?
     \`\`\`
 
     ### memory

@@ -1,0 +1,203 @@
+// A line that starts with <reply-to message-id="..."/> begins a reply to that Discord message
+// instead of the turn's prompt (splitReplies in plugin/coordinator.ts). In a coordinator
+// channel answers of many requests interleave, so a late report can point at its request.
+// Matchers that need a message ID are pushed after the message is sent.
+
+import fs from 'node:fs'
+import type { DeterministicMatcher } from 'opencode-deterministic-provider'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+
+import type { BotHandle } from './main.ts'
+import {
+  TEST_USER_ID,
+  isFooter,
+  seedProjectChannel,
+  startOpencodeTestServer,
+  startTestBot,
+  startTwin,
+  tempDataDir,
+  textParts,
+  waitFor,
+  waitForFooter,
+  warmUp,
+  type OpencodeTestServer,
+  type TestTwin,
+} from './test/harness.ts'
+
+type Part = DeterministicMatcher['then']['parts'][number]
+const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 }
+
+// One text block per entry, each streamed as the given deltas.
+function texts(marker: string, blocks: string[][]): DeterministicMatcher {
+  const parts = blocks.flatMap((deltas, index): Part[] => [
+    { type: 'text-start', id: `text-${index}` },
+    ...deltas.map((delta): Part => ({ type: 'text-delta', id: `text-${index}`, delta })),
+    { type: 'text-end', id: `text-${index}` },
+  ])
+  return { id: marker, priority: 50, when: { latestUserTextIncludes: marker }, then: { parts: [...parts, { type: 'finish', finishReason: 'stop', usage }] } }
+}
+
+const matchers: DeterministicMatcher[] = [
+  // Like a coordinator that started a worker: nothing for the user yet.
+  { id: 'ask', priority: 50, when: { latestUserTextIncludes: 'ask-marker' }, then: { parts: textParts('IDLE') } },
+  { id: 'other', priority: 50, when: { latestUserTextIncludes: 'other-marker' }, then: { parts: textParts('other ok') } },
+  { id: 'hello', priority: 40, when: { latestUserTextIncludes: 'hello-marker' }, then: { parts: textParts('hello') } },
+]
+
+let server: OpencodeTestServer
+let twin: TestTwin
+let bot: BotHandle
+const dataDir = tempDataDir()
+
+beforeAll(async () => {
+  ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers }), startTwin()])
+  await seedProjectChannel({ dataDir, channelId: twin.channelId, guildId: twin.discord.guildId, directory: server.projectDirectory })
+  await warmUp({ server })
+  bot = await startTestBot({ dataDir, twin, server, coordinator: true })
+  // The coordinator session exists before any test: its banner is not part of one test's snapshot.
+  await twin.discord.channel(twin.channelId).user(TEST_USER_ID).sendMessage({ content: 'Start hello-marker' })
+  await waitForFooter({ discord: twin.discord, threadId: twin.channelId })
+}, 60_000)
+
+afterAll(async () => {
+  await bot?.stop()
+  await twin?.stop()
+  await server?.stop()
+  fs.rmSync(dataDir, { recursive: true, force: true })
+})
+
+function user() {
+  return twin.discord.channel(twin.channelId).user(TEST_USER_ID)
+}
+
+function footers(): Promise<number> {
+  return twin.discord.channel(twin.channelId).getMessages().then((messages) => messages.filter(isFooter).length)
+}
+
+function rootSession(): string {
+  const sessionID = bot.store.getState().roots[twin.channelId]
+  if (!sessionID) throw new Error('no coordinator session')
+  return sessionID
+}
+
+// Waits until the model answered a prompt with `marker` and the coordinator is idle again.
+async function waitForTurn(marker: string) {
+  await waitFor({ label: `request for ${marker}`, check: async () => server.model.requests.some((request) => request.latestUserText.includes(marker)) })
+  await waitFor({ label: 'coordinator idle', check: async () => !bot.store.getState().threads[twin.channelId]?.turn || null })
+}
+
+// An earlier request the coordinator answered IDLE (it started a worker).
+async function ask(content: string) {
+  const message = await user().sendMessage({ content: `${content} ask-marker` })
+  await waitForTurn(content)
+  return message
+}
+
+// A <session-finished> wake: a synthetic note with no Discord message.
+async function wake(marker: string) {
+  const client = await server.client()
+  await client.session.synthetic({ sessionID: rootSession(), text: `<session-finished> ${marker}` })
+}
+
+// The channel text from the user message that starts with `content`.
+async function channelTextFrom(content: string): Promise<string> {
+  const text = await twin.discord.channel(twin.channelId).text({ showReplies: true })
+  return text.slice(text.lastIndexOf('--- from:', text.lastIndexOf(`\n${content}`)))
+}
+
+test('a woken coordinator replies to the older request it reports on, also when the tag streams in pieces', async () => {
+  const before = await footers()
+  const request = await ask('Fix the login')
+  await user().sendMessage({ content: 'Unrelated question other-marker' })
+  await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 1 })
+  server.model.matchers.push(texts('wake-login', [['<reply-to mess', `age-id="${request.id}"`, '/>\n', 'Fixed the login.']]))
+  await wake('wake-login')
+  await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 2 })
+  expect(await channelTextFrom('Fix the login')).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Fix the login ask-marker
+    Unrelated question other-marker
+    --- from: assistant (TestBot)
+    [reply to tommy: Unrelated question other-marker]
+    other ok
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    [reply to tommy: Fix the login ask-marker]
+    Fixed the login.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+})
+
+test('one text with two tags answers two older requests with two replies', async () => {
+  const before = await footers()
+  const zod = await ask('Bump zod')
+  const typo = await ask('Fix the typo')
+  server.model.matchers.push(texts('wake-both', [[`<reply-to message-id="${zod.id}"/>zod is bumped.\n`, `<reply-to message-id="${typo.id}"/>\nThe typo is fixed.`]]))
+  await wake('wake-both')
+  await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 1 })
+  expect(await channelTextFrom('Bump zod')).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Bump zod ask-marker
+    Fix the typo ask-marker
+    --- from: assistant (TestBot)
+    [reply to tommy: Bump zod ask-marker]
+    zod is bumped.
+    [reply to tommy: Fix the typo ask-marker]
+    The typo is fixed.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+})
+
+test('a tag overrides the latest prompt: only the first message of a long answer replies, the next text block does not', async () => {
+  const before = await footers()
+  const request = await ask('Write the long report')
+  const long = Array.from({ length: 120 }, (_, index) => `Line ${index + 1} of the long report.`).join('\n')
+  server.model.matchers.push(texts('override-marker', [[`<reply-to message-id="${request.id}"/>`, long], ['That was the report.']]))
+  const latest = await user().sendMessage({ content: 'Is it ready? override-marker' })
+  await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 1 })
+  const messages = (await twin.discord.channel(twin.channelId).getMessages()).filter((message) => BigInt(message.id) > BigInt(latest.id))
+  const names: Record<string, string> = { [request.id]: 'request', [latest.id]: 'latest' }
+  expect(messages.map((message) => {
+    if (isFooter(message)) return 'footer'
+    const reference = message.message_reference?.message_id
+    return `${reference ? `[reply to ${names[reference] ?? 'other'}] ` : ''}${message.content.split('\n')[0]} (${message.content.split('\n').length} lines)`
+  })).toMatchInlineSnapshot(`
+    [
+      "[reply to request] Line 1 of the long report. (72 lines)",
+      "Line 72 of the long report. (49 lines)",
+      "That was the report. (1 lines)",
+      "footer",
+    ]
+  `)
+})
+
+test('a tag with a non-Discord ID only goes away, a tag after other text stays as written', async () => {
+  const before = await footers()
+  server.model.matchers.push(texts('fallback-marker', [
+    ['<reply-to message-id="18957d82-602a-4e2b-b471-837730f3353f" />', 'Answer to a CLI prompt.'],
+    ['See <reply-to message-id="123"/> in the docs.'],
+  ]))
+  await user().sendMessage({ content: 'Fallbacks fallback-marker' })
+  await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 1 })
+  expect(await channelTextFrom('Fallbacks fallback-marker')).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Fallbacks fallback-marker
+    --- from: assistant (TestBot)
+    [reply to tommy: Fallbacks fallback-marker]
+    Answer to a CLI prompt.
+    See <reply-to message-id="123"/> in the docs.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+})
+
+test('a tag with only IDLE or nothing after it posts nothing and no footer', async () => {
+  const request = await ask('Quiet one')
+  const count = (await twin.discord.channel(twin.channelId).getMessages()).length
+  server.model.matchers.push(texts('quiet-wake', [[`<reply-to message-id="${request.id}"/>`], [`<reply-to message-id="${request.id}"/>\nIDLE`]]))
+  await wake('quiet-wake')
+  await waitForTurn('quiet-wake')
+  // Effects post after the reducer: give a late message the chance to show.
+  for (let i = 0; i < 10; i++) {
+    expect((await twin.discord.channel(twin.channelId).getMessages()).length).toBe(count)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+})
