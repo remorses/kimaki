@@ -40,8 +40,10 @@ The notification uses the version as a heading 1 title (e.g. `# v1.2.3`), follow
 After every kimaki publish, once the changelog is generated and the gh release exists, deploy the website to production:
 
 ```bash
-cd website && pnpm deployment:production
+cd website && CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=$(doppler secrets get DATABASE_URL --plain -c dev) pnpm deployment:production
 ```
+
+The build prerenders pages in a local preview worker, which fails with `no local hyperdrive connection string` without that env var.
 
 The website shows the changelog and install instructions, so it must be updated right after each release.
 
