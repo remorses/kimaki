@@ -16,6 +16,7 @@ import {
   startTestBot,
   startTwin,
   tempDataDir,
+  afterToolCall,
   textParts,
   waitFor,
   waitForFooter,
@@ -41,6 +42,20 @@ const matchers: DeterministicMatcher[] = [
   // Like a coordinator that started a worker: nothing for the user yet.
   { id: 'ask', priority: 50, when: { latestUserTextIncludes: 'ask-marker' }, then: { parts: textParts('IDLE') } },
   { id: 'other', priority: 50, when: { latestUserTextIncludes: 'other-marker' }, then: { parts: textParts('other ok') } },
+  // Text, a tool call, then more text: two text blocks with no tag in one turn.
+  {
+    id: 'steps',
+    priority: 50,
+    when: { latestUserTextIncludes: 'steps-marker' },
+    then: { parts: [
+      { type: 'text-start', id: 'text' },
+      { type: 'text-delta', id: 'text', delta: 'Checking the logs first.' },
+      { type: 'text-end', id: 'text' },
+      { type: 'tool-call', toolCallId: 'steps-shell', toolName: 'shell', input: JSON.stringify({ command: 'echo hi', description: 'Print hi', hasSideEffect: true }) },
+      { type: 'finish', finishReason: 'tool-calls', usage },
+    ] },
+  },
+  { id: 'steps-final', priority: 60, when: afterToolCall({ marker: 'steps-marker', toolCallId: 'steps-shell' }), then: { parts: textParts('The logs are clean.') } },
   { id: 'hello', priority: 40, when: { latestUserTextIncludes: 'hello-marker' }, then: { parts: textParts('hello') } },
 ]
 
@@ -110,7 +125,7 @@ test('a woken coordinator replies to the older request it reports on, also when 
   const request = await ask('Fix the login')
   await user().sendMessage({ content: 'Unrelated question other-marker' })
   await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 1 })
-  server.model.matchers.push(texts('wake-login', [['<reply-to mess', `age-id="${request.id}"`, '/>\n', 'Fixed the login.']]))
+  server.model.matchers.push(texts('wake-login', [['<reply-to mess', `age-id="${request.id}"`, '/>\n', '\nFixed the login.']]))
   await wake('wake-login')
   await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 2 })
   expect(await channelTextFrom('Fix the login')).toMatchInlineSnapshot(`
@@ -147,7 +162,7 @@ test('one text with two tags answers two older requests with two replies', async
   `)
 })
 
-test('a tag overrides the latest prompt: only the first message of a long answer replies, the next text block does not', async () => {
+test('a tag overrides the latest prompt for its part; a later text block without a tag replies to the latest prompt', async () => {
   const before = await footers()
   const request = await ask('Write the long report')
   const long = Array.from({ length: 120 }, (_, index) => `Line ${index + 1} of the long report.`).join('\n')
@@ -164,9 +179,27 @@ test('a tag overrides the latest prompt: only the first message of a long answer
     [
       "[reply to request] Line 1 of the long report. (72 lines)",
       "Line 72 of the long report. (49 lines)",
-      "That was the report. (1 lines)",
+      "[reply to latest] That was the report. (1 lines)",
       "footer",
     ]
+  `)
+})
+
+test('every text of a turn without a tag replies to the prompt, also after a tool call', async () => {
+  const before = await footers()
+  await user().sendMessage({ content: 'Check the logs steps-marker' })
+  await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 1 })
+  expect(await channelTextFrom('Check the logs steps-marker')).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Check the logs steps-marker
+    --- from: assistant (TestBot)
+    [reply to tommy: Check the logs steps-marker]
+    Checking the logs first.
+
+    -# ┣ shell _Print hi_
+    [reply to tommy: Check the logs steps-marker]
+    The logs are clean.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
 })
 
@@ -184,6 +217,7 @@ test('a tag with a non-Discord ID only goes away, a tag after other text stays a
     --- from: assistant (TestBot)
     [reply to tommy: Fallbacks fallback-marker]
     Answer to a CLI prompt.
+    [reply to tommy: Fallbacks fallback-marker]
     See <reply-to message-id="123"/> in the docs.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)

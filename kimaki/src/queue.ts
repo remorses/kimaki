@@ -36,7 +36,7 @@ export type PendingInput = {
   username: string | null
   // Discord message the prompt came from (the ack replies to it).
   messageId: string | null
-  // The first answer text replies to this message. Only in a coordinator channel:
+  // Every answer text of its run replies to this message. Only in a coordinator channel:
   // a thread holds one conversation, so turns need no extra delimiter there.
   // Not for acked items: their "Queued message sent" reply marks the start.
   replyTo: string | null

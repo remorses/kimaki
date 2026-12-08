@@ -598,6 +598,7 @@ test('shellCallShown: a shell inside execute counts while it runs, with no line 
 test('splitReplies: each tag at a line start begins a reply part; tags in code or mid-line stay as written', () => {
   const inputs = [
     '<reply-to message-id="123"/>Done.',
+    '<reply-to message-id="123"/>\n\nDone.\n\n<reply-to message-id="456"/>\n\nSecond.',
     '\n  <reply-to message-id = \'123\' />\n\n# Report\nbody',
     '<reply-to message-id="123"></reply-to>\nDone.',
     'Intro.\n<reply-to message-id="1"/>First.\n<reply-to message-id="2"/>\nSecond.',
@@ -614,6 +615,16 @@ test('splitReplies: each tag at a line start begins a reply part; tags in code o
         {
           "replyTo": "123",
           "text": "Done.",
+        },
+      ],
+      [
+        {
+          "replyTo": "123",
+          "text": "Done.",
+        },
+        {
+          "replyTo": "456",
+          "text": "Second.",
         },
       ],
       [

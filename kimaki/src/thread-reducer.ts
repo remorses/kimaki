@@ -70,7 +70,7 @@ export type Turn = {
   tokens: number
   // `kimaki sleep` ran in this turn: the session wakes later, so the footer is silent.
   slept: boolean
-  // Discord message the next answer text replies to (a coordinator prompt, queue.ts). Taken by the first text.
+  // Discord message every answer text without a <reply-to> tag replies to (a coordinator prompt, queue.ts).
   replyTo: string | null
   // The current answer posted model text. A coordinator answer without it gets no footer.
   texted: boolean
@@ -495,14 +495,11 @@ function applyRoot(context: Context & { event: V2Event }) {
     case 'session.text.ended': {
       // A coordinator turn with nothing for the user (a note, a started worker) answers IDLE_REPLY: Discord shows nothing.
       for (const part of splitReplies(event.data.text).filter((candidate) => candidate.text !== IDLE_REPLY)) {
-        // A <reply-to> tag picks the message a part answers; the first part still takes the turn's default.
+        // A <reply-to> tag picks the message a part answers; every other part replies to the turn's prompt.
         const replyTo = part.replyTo ?? draft.turn?.replyTo ?? null
         // The reply header already sets the text apart from the tool lines above.
         emit({ type: 'markdown', text: part.text, blankLineBefore: draft.lastKind === 'tool' && !replyTo, replyTo })
-        if (draft.turn) {
-          draft.turn.replyTo = null
-          draft.turn.texted = true
-        }
+        if (draft.turn) draft.turn.texted = true
         draft.lastKind = 'text'
       }
       return
