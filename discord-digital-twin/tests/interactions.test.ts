@@ -7,7 +7,9 @@ import {
   Client,
   GatewayIntentBits,
   ChannelType,
+  ComponentType,
   InteractionType,
+  MessageFlags,
 } from 'discord.js'
 import type {
   ChatInputCommandInteraction,
@@ -202,7 +204,7 @@ describe('interactions', () => {
     expect(replyMsg!.application_id).toBe(discord.botUserId)
   })
 
-  test('interaction.deferReply() + editReply() creates message on edit', async () => {
+  test('interaction.deferReply() posts a thinking message that editReply() fills in', async () => {
     const received = new Promise<ChatInputCommandInteraction>((resolve) => {
       client.once('interactionCreate', (i) => {
         if (i.isChatInputCommand()) {
@@ -225,15 +227,22 @@ describe('interactions', () => {
     const interaction = await received
     await interaction.deferReply()
 
-    // After deferring, interaction is acknowledged but no message yet
+    // Like Discord, deferring posts an "is thinking..." message (Loading flag)
     const ch = discord.channel(channelId)
     const afterDefer = await ch.getInteractionResponse(id)
     expect(afterDefer!.acknowledged).toBe(true)
-    expect(afterDefer!.messageId).toBeNull()
+    expect(await ch.text()).toMatchInlineSnapshot(`
+      "--- from: assistant (TestBot)
+      ack via actor
+      Reply from bot
+      [bot is thinking]"
+    `)
 
-    await interaction.editReply({ content: 'Deferred then edited' })
+    const edited = await interaction.editReply({ content: 'Deferred then edited' })
+    // The discord.js cache sees the cleared flag too
+    expect(edited.flags.bitfield).toBe(0)
 
-    // After editReply, message should exist
+    // The edit fills in the same message, without marking it as edited
     expect(await ch.text()).toMatchInlineSnapshot(`
       "--- from: assistant (TestBot)
       ack via actor
@@ -241,11 +250,16 @@ describe('interactions', () => {
       Deferred then edited"
     `)
     const afterEdit = await ch.getInteractionResponse(id)
-    expect(afterEdit!.messageId).toBeTruthy()
-
-    const messages = await ch.getMessages()
-    const msg = messages.find((m) => m.content === 'Deferred then edited')
-    expect(msg).toBeDefined()
+    expect(afterEdit!.messageId).toBe(afterDefer!.messageId)
+    const msg = (await ch.getMessages()).find((m) => m.id === afterDefer!.messageId)
+    expect({ content: msg?.content, flags: msg?.flags ?? 0, edited: msg?.edited_timestamp }).toMatchInlineSnapshot(`
+      {
+        "content": "Deferred then edited",
+        "edited": null,
+        "flags": 0,
+      }
+    `)
+    expect(msg?.interaction_metadata).toMatchObject({ id, type: InteractionType.ApplicationCommand, user: { id: testUserId } })
   })
 
   test('interaction.deleteReply() removes the message', async () => {
@@ -647,5 +661,141 @@ describe('interactions', () => {
     })
     client.off('interactionCreate', handler)
     expect(choices).toEqual([{ name: 'session: fix', value: 'ses_1' }])
+  })
+
+  // Each test below uses its own channel, so its snapshot shows only its messages.
+  const freshChannel = async (name: string) => {
+    return (await client.guilds.cache.get(discord.guildId)!.channels.create({ name })) as TextChannel
+  }
+  const nextInteraction = () => new Promise<Interaction>((resolve) => client.once('interactionCreate', resolve))
+  const callback = ({ id, token, body }: { id: string; token: string; body: unknown }) => {
+    return fetch(`${discord.restUrl}/v10/interactions/${id}/${token}/callback`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  }
+
+  test('the first follow-up after a deferral replaces the thinking message', async () => {
+    const channel = await freshChannel('defer-follow-up')
+    const received = nextInteraction()
+    await discord.channel(channel.id).user(testUserId).runSlashCommand({ name: 'defer-follow-up' })
+    const interaction = (await received) as ChatInputCommandInteraction
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+    // Like Discord, the deferral decides visibility, not the follow-up flags
+    const answer = await interaction.followUp({ content: 'Answer', flags: MessageFlags.SuppressNotifications })
+    expect(answer.flags.has(MessageFlags.Ephemeral)).toBe(true)
+    await interaction.followUp({ content: 'Second message' })
+    expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
+      "--- from: assistant (TestBot)
+      Answer
+      Second message"
+    `)
+  })
+
+  test('callbacks check the token, refuse a second acknowledgement and stay open after a failure', async () => {
+    const channel = await freshChannel('callbacks')
+    const target = await channel.send({ content: 'Soon gone' })
+    const { id, token } = await discord.simulateButtonClick({ channelId: channel.id, userId: testUserId, messageId: target.id, customId: 'gone' })
+    await target.delete()
+    const statuses = async (bodies: unknown[], callToken = token) => {
+      const responses = await Promise.all(bodies.map((body) => callback({ id, token: callToken, body })))
+      return Promise.all(responses.map(async (response) => `${response.status} ${response.status === 204 ? '' : (await response.json()).code}`))
+    }
+    expect({
+      wrongToken: await statuses([{ type: 6 }], 'wrong-token'),
+      updateOfDeletedMessage: await statuses([{ type: 7, data: { content: 'updated' } }]),
+      twoAtOnce: await statuses([{ type: 4, data: { content: 'answered' } }, { type: 4, data: { content: 'answered twice' } }]),
+    }).toMatchInlineSnapshot(`
+      {
+        "twoAtOnce": [
+          "204 ",
+          "400 40060",
+        ],
+        "updateOfDeletedMessage": [
+          "404 10008",
+        ],
+        "wrongToken": [
+          "404 10062",
+        ],
+      }
+    `)
+    expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
+      "--- from: assistant (TestBot)
+      answered"
+    `)
+  })
+
+  test('an expired interaction is unknown to a late acknowledgement; an acknowledged one does not expire', async () => {
+    const channel = await freshChannel('expiry')
+    const late = await discord.simulateButtonClick({ channelId: channel.id, userId: testUserId, messageId: (await channel.send('a')).id, customId: 'late' })
+    expect(await discord.expireInteraction(late.id)).toBe(true)
+    expect((await callback({ ...late, body: { type: 6 } })).status).toBe(404)
+    const prompt = await discord.simulateButtonClick({ channelId: channel.id, userId: testUserId, messageId: (await channel.send('b')).id, customId: 'prompt' })
+    expect((await callback({ ...prompt, body: { type: 6 } })).status).toBe(204)
+    expect(await discord.expireInteraction(prompt.id)).toBe(false)
+  })
+
+  test('webhook routes only reach the messages of their own interaction', async () => {
+    const channel = await freshChannel('webhook-scope')
+    const other = await channel.send({ content: 'Not part of the interaction' })
+    const received = nextInteraction()
+    await discord.channel(channel.id).user(testUserId).runSlashCommand({ name: 'scoped' })
+    const interaction = (await received) as ChatInputCommandInteraction
+    await interaction.reply({ content: 'Reply' })
+    const followUp = await interaction.followUp({ content: 'Follow-up' })
+    const secondReceived = nextInteraction()
+    await discord.channel(channel.id).user(testUserId).runSlashCommand({ name: 'scoped-other' })
+    const second = (await secondReceived) as ChatInputCommandInteraction
+    await second.reply({ content: 'Other reply' })
+    const otherReply = await second.fetchReply()
+    const url = (messageId: string) => `${discord.restUrl}/v10/webhooks/${discord.botUserId}/${interaction.token}/messages/${messageId}`
+    const patch = async (messageId: string) => {
+      const response = await fetch(url(messageId), { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: 'edited' }) })
+      return response.status
+    }
+    expect({
+      other: await patch(other.id),
+      otherInteraction: await patch(otherReply.id),
+      followUp: await patch(followUp.id),
+    }).toMatchInlineSnapshot(`
+      {
+        "followUp": 200,
+        "other": 404,
+        "otherInteraction": 404,
+      }
+    `)
+    expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
+      "--- from: assistant (TestBot)
+      Not part of the interaction
+      Reply
+      edited
+      Other reply"
+    `)
+  })
+
+  test('user options and user selects carry the picked users in data.resolved', async () => {
+    const channel = await freshChannel('resolved')
+    const command = nextInteraction()
+    await discord.channel(channel.id).user(testUserId).runSlashCommand({ name: 'who', options: [{ name: 'user', type: 6, value: testUserId }] })
+    const commandInteraction = (await command) as ChatInputCommandInteraction
+    const menu = await channel.send({ content: 'Pick someone' })
+    const select = nextInteraction()
+    await discord.channel(channel.id).user(testUserId).selectMenu({ messageId: menu.id, customId: 'pick', values: [testUserId], componentType: ComponentType.UserSelect })
+    const selectInteraction = await select
+    if (!selectInteraction.isUserSelectMenu()) throw new Error('Expected a user select')
+    expect({
+      option: commandInteraction.options.getUser('user')?.username,
+      member: Boolean(commandInteraction.options.getMember('user')),
+      select: selectInteraction.users.map((user) => user.username),
+    }).toMatchInlineSnapshot(`
+      {
+        "member": true,
+        "option": "TestUser",
+        "select": [
+          "TestUser",
+        ],
+      }
+    `)
   })
 })

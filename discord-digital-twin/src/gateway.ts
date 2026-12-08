@@ -7,6 +7,7 @@ import crypto from 'node:crypto'
 import type http from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
 import {
+  ChannelType,
   GatewayOpcodes,
   GatewayDispatchEvents,
   ApplicationFlags,
@@ -62,6 +63,8 @@ const BUFFERED_EVENTS = new Set<string>([
   GatewayDispatchEvents.ThreadDelete,
 ])
 const OFFLINE_EVENT_BUFFER_LIMIT = 200
+
+const THREAD_CHANNEL_TYPES = new Set<number>([ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread])
 
 type BufferedEvent = { event: string; data: unknown; guildId: string }
 
@@ -124,7 +127,7 @@ export class DiscordGateway {
       this.handleConnection(ws)
     })
     httpServer.on('upgrade', (request, socket, head) => {
-      const pathname = new URL(request.url ?? '/', `http://${request.headers.host}`).pathname
+      const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
       if (pathname === '/gateway' || pathname === '/gateway/') {
         this.wss.handleUpgrade(request, socket, head, (ws) => {
           this.wss.emit('connection', ws, request)
@@ -171,7 +174,6 @@ export class DiscordGateway {
     const data: GatewayMessageCreateDispatchData = {
       ...message,
       guild_id: guildId,
-      mentions: [],
     }
     this.broadcast(GatewayDispatchEvents.MessageCreate, data)
   }
@@ -241,8 +243,10 @@ export class DiscordGateway {
   }
 
   close(): void {
+    // terminate, not close: a peer that never answers the close handshake
+    // keeps the socket open for the 30s close timeout of ws.
     for (const client of this.clients) {
-      client.ws.close()
+      client.ws.terminate()
     }
     this.clients = []
     this.wss.close()
@@ -298,6 +302,8 @@ export class DiscordGateway {
     }
     this.clients.push(client)
     this.sendHello(client)
+    // A protocol error ends this connection, never the process.
+    ws.on('error', () => ws.terminate())
 
     ws.on('message', (raw) => {
       void this.handleMessage(client, raw.toString())
@@ -388,12 +394,11 @@ export class DiscordGateway {
     const emptySoundboardSounds: APISoundboardSound[] = []
 
     for (const guild of state.guilds) {
-      // GatewayGuildCreateDispatchData narrows channels to non-thread types
-      // and threads to thread types. Our channels from the DB are all guild
-      // channels (not threads), so the cast is safe. Threads are always empty
-      // at GUILD_CREATE time in this test server.
+      // Like Discord: threads are not in `channels`, and `threads` has only
+      // the active (unarchived) ones. The casts follow that split.
       type GuildCreateChannels = GatewayGuildCreateDispatchData['channels']
       type GuildCreateThreads = GatewayGuildCreateDispatchData['threads']
+      const threads = guild.channels.filter((channel) => THREAD_CHANNEL_TYPES.has(channel.type))
 
       const guildData: GatewayGuildCreateDispatchData = {
         ...guild.apiGuild,
@@ -405,8 +410,8 @@ export class DiscordGateway {
           .filter((voiceState) => voiceState.guild_id === guild.id)
           .map(({ guild_id: _guildId, ...voiceState }) => voiceState),
         members: guild.members,
-        channels: guild.channels as GuildCreateChannels,
-        threads: [] as GuildCreateThreads,
+        channels: guild.channels.filter((channel) => !THREAD_CHANNEL_TYPES.has(channel.type)) as GuildCreateChannels,
+        threads: threads.filter((thread) => !('thread_metadata' in thread && thread.thread_metadata?.archived)) as GuildCreateThreads,
         presences: emptyPresences,
         stage_instances: emptyStageInstances,
         guild_scheduled_events: emptyScheduledEvents,

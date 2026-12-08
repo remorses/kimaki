@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS "Message" (
     "webhookId" TEXT,
     "applicationId" TEXT,
     "messageReference" TEXT,
+    "interactionMetadata" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "Message_channelId_fkey" FOREIGN KEY ("channelId") REFERENCES "Channel" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -129,6 +130,7 @@ CREATE TABLE IF NOT EXISTS "InteractionResponse" (
     "messageId" TEXT,
     "data" TEXT,
     "acknowledged" BOOLEAN NOT NULL DEFAULT false,
+    "metadata" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX "Reaction_messageId_userId_emoji_key" ON "Reaction"("messageId", "userId", "emoji");

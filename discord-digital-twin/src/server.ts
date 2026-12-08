@@ -12,6 +12,7 @@ import {
   ChannelType,
   GatewayDispatchEvents,
   InteractionResponseType,
+  MessageFlags,
   MessageType,
 } from 'discord-api-types/v10'
 import type {
@@ -45,7 +46,12 @@ import type {
 import { DiscordGateway } from './gateway.js'
 import type { GatewayAuthorize, GatewayOfflineClients, GatewayState } from './gateway.js'
 import type { DiscordVoiceServer } from './voice.js'
-import type { ApplicationCommand as ApplicationCommandRow, PrismaClient } from './generated/client.js'
+import type {
+  ApplicationCommand as ApplicationCommandRow,
+  InteractionResponse as InteractionRow,
+  Message as MessageRow,
+  PrismaClient,
+} from './generated/client.js'
 import {
   userToAPI,
   messageToAPI,
@@ -54,6 +60,7 @@ import {
   guildToAPI,
   roleToAPI,
   memberToAPI,
+  type StoredInteractionMetadata,
 } from './serializers.js'
 import { generateSnowflake } from './snowflake.js'
 
@@ -107,13 +114,6 @@ async function findGuildCommand(
   })
 }
 
-// discord.js (via undici) URL-encodes @original to %40original.
-// Decode so route handlers can check for the canonical form.
-function resolveWebhookMessageId(raw: string): string {
-  const decoded = decodeURIComponent(raw)
-  return decoded
-}
-
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message
@@ -152,7 +152,9 @@ type GuildChannelCreateBody = RESTPostAPIGuildChannelJSONBody & {
   rate_limit_per_user?: number
 }
 
-async function readMessageBody(request: Request): Promise<RESTPostAPIChannelMessageJSONBody & { uploadedAttachments: APIAttachment[] }> {
+type MessageBody = RESTPostAPIChannelMessageJSONBody & { uploadedAttachments: APIAttachment[] }
+
+async function readMessageBody(request: Request): Promise<MessageBody> {
   if (!request.headers.get('content-type')?.startsWith('multipart/form-data')) {
     const body = await request.json() as RESTPostAPIChannelMessageJSONBody
     return { ...body, uploadedAttachments: [] }
@@ -180,6 +182,175 @@ function resolveAttachmentUrls<T>(value: T, attachments: readonly APIAttachment[
   if (Array.isArray(value)) return value.map((item) => resolveAttachmentUrls(item, attachments)) as T
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolveAttachmentUrls(item, attachments)])) as T
   return value
+}
+
+// Interaction tokens live 15 minutes, like Discord's.
+export const INTERACTION_TOKEN_TTL_MS = 15 * 60_000
+
+function discordError({ status, code, message }: { status: number; code: number; message: string }): Response {
+  return Response.json({ code, message, errors: {} }, { status })
+}
+
+const unknownChannel = () => discordError({ status: 404, code: 10003, message: 'Unknown Channel' })
+const unknownMessage = () => discordError({ status: 404, code: 10008, message: 'Unknown Message' })
+const unknownInteraction = () => discordError({ status: 404, code: 10062, message: 'Unknown Interaction' })
+
+// Message types a thread can start from. Others are system messages.
+const THREAD_STARTER_TYPES = new Set<number>([
+  MessageType.Default,
+  MessageType.Reply,
+  MessageType.ChatInputCommand,
+  MessageType.ContextMenuCommand,
+])
+
+// Like Discord: the message a thread started from carries that thread and the
+// HasThread flag. Threads started from a message have the message's ID.
+export async function withThreads(prisma: PrismaClient, messages: APIMessage[]): Promise<APIMessage[]> {
+  if (messages.length === 0) return messages
+  const threads = await prisma.channel.findMany({ where: { starterMessageId: { in: messages.map((message) => message.id) } } })
+  if (threads.length === 0) return messages
+  const byStarter = new Map(threads.map((thread) => [thread.starterMessageId, thread]))
+  return messages.map((message) => {
+    const thread = byStarter.get(message.id)
+    if (!thread) return message
+    return { ...message, flags: (message.flags ?? 0) | MessageFlags.HasThread, thread: channelToAPI(thread) } as APIMessage
+  })
+}
+
+// POST /channels/:id/messages/:id/threads, shared with simulated users.
+export async function startThreadFromMessage({
+  prisma,
+  gateway,
+  channel,
+  messageId,
+  userId,
+  name,
+  autoArchiveDuration = 1440,
+  rateLimitPerUser = 0,
+}: {
+  prisma: PrismaClient
+  gateway: DiscordGateway
+  channel: { id: string; guildId: string | null }
+  messageId: string
+  userId: string
+  name: string
+  autoArchiveDuration?: number
+  rateLimitPerUser?: number
+}): Promise<APIChannel> {
+  const message = await prisma.message.findUnique({ where: { id: messageId } })
+  if (!message || message.channelId !== channel.id) throw unknownMessage()
+  if (!THREAD_STARTER_TYPES.has(message.type)) {
+    throw discordError({ status: 400, code: 50021, message: 'Cannot execute action on a system message' })
+  }
+  // Real Discord returns 160004 when the message already has a thread, so tests
+  // catch two code paths creating threads on the same starter message.
+  if (await prisma.channel.findUnique({ where: { id: messageId } })) {
+    throw discordError({ status: 400, code: 160004, message: 'A thread has already been created for this message' })
+  }
+  const thread = await prisma.channel.create({
+    data: {
+      id: messageId,
+      guildId: channel.guildId,
+      type: ChannelType.PublicThread,
+      name,
+      parentId: channel.id,
+      ownerId: userId,
+      autoArchiveDuration,
+      archiveTimestamp: new Date(),
+      rateLimitPerUser,
+      starterMessageId: messageId,
+      memberCount: 1,
+    },
+  })
+  await prisma.threadMember.create({ data: { channelId: thread.id, userId } })
+  // newly_created makes discord.js emit threadCreate even when the REST
+  // response is processed before the gateway event.
+  const apiChannel = channelToAPI(thread)
+  const created = { ...apiChannel, newly_created: true }
+  gateway.broadcast(GatewayDispatchEvents.ThreadCreate, created)
+  return created as APIChannel
+}
+
+// A user joins or leaves a thread: THREAD_MEMBERS_UPDATE with the new member
+// count. Returns false when nothing changed.
+export async function setThreadMember({
+  prisma,
+  gateway,
+  channelId,
+  userId,
+  joined,
+}: {
+  prisma: PrismaClient
+  gateway: DiscordGateway
+  channelId: string
+  userId: string
+  joined: boolean
+}): Promise<boolean> {
+  const key = { channelId_userId: { channelId, userId } }
+  const existing = await prisma.threadMember.findUnique({ where: key })
+  if (Boolean(existing) === joined) return false
+  const member = joined ? await prisma.threadMember.create({ data: { channelId, userId } }) : null
+  if (!joined) await prisma.threadMember.delete({ where: key })
+  const thread = await prisma.channel.update({
+    where: { id: channelId },
+    data: { memberCount: await prisma.threadMember.count({ where: { channelId } }) },
+  })
+  gateway.broadcast(GatewayDispatchEvents.ThreadMembersUpdate, {
+    id: channelId,
+    guild_id: thread.guildId,
+    member_count: thread.memberCount,
+    ...(member ? { added_members: [threadMemberToAPI(member)] } : { removed_member_ids: [userId] }),
+  })
+  return true
+}
+
+// Pin or unpin: MESSAGE_UPDATE and CHANNEL_PINS_UPDATE, plus Discord's
+// "pinned a message" system message on pin. Shared with simulated users.
+export async function pinMessage({
+  prisma,
+  gateway,
+  channelId,
+  messageId,
+  userId,
+  pinned,
+}: {
+  prisma: PrismaClient
+  gateway: DiscordGateway
+  channelId: string
+  messageId: string
+  userId: string
+  pinned: boolean
+}): Promise<void> {
+  const channel = await prisma.channel.findUnique({ where: { id: channelId } })
+  if (!channel) throw unknownChannel()
+  const message = await prisma.message.findUnique({ where: { id: messageId } })
+  if (!message || message.channelId !== channelId) throw unknownMessage()
+  if (message.pinned === pinned) return
+  const guildId = channel.guildId ?? undefined
+  const updated = await prisma.message.update({ where: { id: messageId }, data: { pinned } })
+  const author = await prisma.user.findUniqueOrThrow({ where: { id: updated.authorId } })
+  gateway.broadcast(GatewayDispatchEvents.MessageUpdate, { ...messageToAPI(updated, author, guildId), guild_id: guildId })
+  gateway.broadcast(GatewayDispatchEvents.ChannelPinsUpdate, {
+    guild_id: guildId,
+    channel_id: channelId,
+    last_pin_timestamp: pinned ? new Date().toISOString() : null,
+  })
+  if (!pinned) return
+  const system = await prisma.message.create({
+    data: {
+      id: generateSnowflake(),
+      channelId,
+      authorId: userId,
+      type: MessageType.ChannelPinnedMessage,
+      messageReference: JSON.stringify({ message_id: messageId, channel_id: channelId, guild_id: guildId }),
+    },
+  })
+  await prisma.channel.update({
+    where: { id: channelId },
+    data: { lastMessageId: system.id, messageCount: { increment: 1 }, totalMessageSent: { increment: 1 } },
+  })
+  const pinner = await prisma.user.findUniqueOrThrow({ where: { id: userId } })
+  gateway.broadcastMessageCreate(messageToAPI(system, pinner, guildId), guildId ?? '')
 }
 
 export interface ServerComponents {
@@ -256,6 +427,160 @@ export function createServer({
   // Route handlers close over `gateway`. It's assigned after httpServer
   // creation but before any request arrives (server hasn't started listening).
   let gateway!: DiscordGateway
+  // Interactions whose callback is running: a second callback at once gets 40060.
+  const respondingInteractions = new Set<string>()
+
+  // discord.js joins and leaves a thread with /thread-members/@me.
+  const resolveMe = (userId: string) => (decodeURIComponent(userId) === '@me' ? botUserId : userId)
+
+  // Like Discord, a message ID only reaches a message in the route's channel.
+  async function findMessageIn({ channelId, messageId }: { channelId: string; messageId: string }) {
+    const message = await prisma.message.findUnique({ where: { id: messageId } })
+    return message?.channelId === channelId ? message : null
+  }
+
+  async function serializeMessage(row: MessageRow): Promise<APIMessage> {
+    const author = await prisma.user.findUniqueOrThrow({ where: { id: row.authorId } })
+    const channel = await prisma.channel.findUnique({ where: { id: row.channelId } })
+    const guildId = channel?.guildId ?? undefined
+    const member = guildId
+      ? await prisma.guildMember.findUnique({ where: { guildId_userId: { guildId, userId: row.authorId } }, include: { user: true } })
+      : null
+    return messageToAPI(row, author, guildId, member ?? undefined)
+  }
+
+  // An edit keeps the old attachments unless `attachments` lists which stay,
+  // then adds the new uploads, like Discord.
+  async function editMessage({ message, body }: { message: MessageRow; body: MessageBody }): Promise<APIMessage> {
+    const previous = JSON.parse(message.attachments) as APIAttachment[]
+    const kept = Array.isArray(body.attachments)
+      ? previous.filter((attachment) => body.attachments?.some((ref) => String(ref.id) === attachment.id))
+      : previous
+    const attachments = [...kept, ...body.uploadedAttachments]
+    // The first edit of a deferred reply ends its "is thinking..." state,
+    // which Discord does not show as an edit. An edit never changes Ephemeral.
+    const thinking = Boolean(message.flags & MessageFlags.Loading)
+    const ephemeral = message.flags & MessageFlags.Ephemeral
+    const row = await prisma.message.update({
+      where: { id: message.id },
+      data: {
+        content: body.content ?? message.content,
+        ...(!thinking && { editedTimestamp: new Date() }),
+        attachments: JSON.stringify(attachments),
+        ...(body.embeds && { embeds: JSON.stringify(body.embeds) }),
+        ...(body.components && { components: JSON.stringify(body.components) }),
+        ...((body.flags != null || thinking) && {
+          flags: ((body.flags ?? message.flags) & ~(MessageFlags.Loading | MessageFlags.Ephemeral)) | ephemeral,
+        }),
+      },
+    })
+    const apiMessage = await serializeMessage(row)
+    gateway.broadcast(GatewayDispatchEvents.MessageUpdate, apiMessage)
+    return apiMessage
+  }
+
+  async function deleteMessage(message: MessageRow): Promise<Response> {
+    const channel = await prisma.channel.findUnique({ where: { id: message.channelId } })
+    await prisma.message.delete({ where: { id: message.id } })
+    gateway.broadcast(GatewayDispatchEvents.MessageDelete, {
+      id: message.id,
+      channel_id: message.channelId,
+      guild_id: channel?.guildId ?? undefined,
+    })
+    return new Response(null, { status: 204 })
+  }
+
+  async function listPins(channelId: string): Promise<APIMessage[]> {
+    const channel = await prisma.channel.findUnique({ where: { id: channelId } })
+    if (!channel) throw unknownChannel()
+    const rows = await prisma.message.findMany({ where: { channelId, pinned: true }, orderBy: { id: 'desc' } })
+    const pins: APIMessage[] = []
+    for (const row of rows) pins.push(await serializeMessage(row))
+    return pins
+  }
+
+  async function setPinned({ channelId, messageId, pinned }: { channelId: string; messageId: string; pinned: boolean }): Promise<Response> {
+    await pinMessage({ prisma, gateway, channelId, messageId, userId: botUserId, pinned })
+    return new Response(null, { status: 204 })
+  }
+
+  const isExpired = (interaction: InteractionRow) => Date.now() - interaction.createdAt.getTime() > INTERACTION_TOKEN_TTL_MS
+
+  // The interaction behind a webhook route: a live token of this application.
+  async function interactionByToken({ applicationId, token }: { applicationId: string; token: string }): Promise<InteractionRow> {
+    const interaction = await prisma.interactionResponse.findUnique({ where: { interactionToken: token } })
+    if (!interaction || interaction.applicationId !== applicationId || isExpired(interaction)) throw unknownInteraction()
+    return interaction
+  }
+
+  // A webhook route only reaches its interaction's messages: the original
+  // reply (or the clicked message) and the follow-ups posted after it.
+  async function interactionMessage({ interaction, messageId }: { interaction: InteractionRow; messageId: string }): Promise<MessageRow> {
+    const id = decodeURIComponent(messageId) === '@original' ? interaction.messageId : messageId
+    const message = id ? await prisma.message.findUnique({ where: { id } }) : null
+    if (!message) throw unknownMessage()
+    const original = message.id === interaction.messageId
+    const metadata = message.interactionMetadata ? (JSON.parse(message.interactionMetadata) as StoredInteractionMetadata) : null
+    if (!original && metadata?.id !== interaction.interactionId) throw unknownMessage()
+    return message
+  }
+
+  // A new message of an interaction: its reply or a follow-up.
+  async function createInteractionMessage({ interaction, body }: { interaction: InteractionRow; body: Partial<MessageBody> }): Promise<APIMessage> {
+    const row = await prisma.message.create({
+      data: {
+        id: generateSnowflake(),
+        channelId: interaction.channelId,
+        authorId: botUserId,
+        content: body.content ?? '',
+        tts: body.tts ?? false,
+        flags: body.flags ?? 0,
+        embeds: JSON.stringify(body.embeds ?? []),
+        components: JSON.stringify(body.components ?? []),
+        attachments: JSON.stringify(body.uploadedAttachments ?? []),
+        webhookId: interaction.applicationId,
+        applicationId: interaction.applicationId,
+        interactionMetadata: interaction.metadata,
+        type: MessageType.Default,
+      },
+    })
+    const channel = await prisma.channel.update({
+      where: { id: interaction.channelId },
+      data: { lastMessageId: row.id, messageCount: { increment: 1 }, totalMessageSent: { increment: 1 } },
+    })
+    const apiMessage = await serializeMessage(row)
+    gateway.broadcastMessageCreate(apiMessage, channel.guildId ?? '')
+    return apiMessage
+  }
+
+  // What a callback does to messages. Returns the interaction's original message.
+  async function respondToInteraction({
+    interaction,
+    type,
+    data,
+  }: {
+    interaction: InteractionRow
+    type: InteractionResponseType
+    data: APIInteractionResponseCallbackData | null
+  }): Promise<string | null> {
+    if (type === InteractionResponseType.ChannelMessageWithSource) {
+      return (await createInteractionMessage({ interaction, body: data ?? {} })).id
+    }
+    // Discord posts an "is thinking..." message (Loading), which the first
+    // edit or follow-up turns into the reply.
+    if (type === InteractionResponseType.DeferredChannelMessageWithSource) {
+      const flags = (data?.flags ?? 0) | MessageFlags.Loading
+      return (await createInteractionMessage({ interaction, body: { flags } })).id
+    }
+    if (type !== InteractionResponseType.UpdateMessage) return interaction.messageId
+    if (!interaction.messageId) {
+      throw discordError({ status: 400, code: 40060, message: 'Interaction is not attached to a message' })
+    }
+    const message = await prisma.message.findUnique({ where: { id: interaction.messageId } })
+    if (!message) throw unknownMessage()
+    await editMessage({ message, body: { ...data, uploadedAttachments: [] } })
+    return message.id
+  }
 
   const app = new Spiceflow({ basePath: '/api/v10' })
     .onError(({ error }) => {
@@ -585,158 +910,35 @@ export function createServer({
             { status: 404, headers: { 'Content-Type': 'application/json' } },
           )
         }
-        let dbMessage = await prisma.message.findUnique({
-          where: { id: params.message_id },
-        })
-        // discord.js fetchStarterMessage() fetches message with id = thread.id
-        // from the parent channel. On real Discord, thread ID = starter message
-        // ID for message-based threads. The digital twin uses separate IDs, so
-        // fall back to the thread's starterMessageId when the message_id is
-        // actually a thread that belongs to this channel.
-        if (!dbMessage) {
-          const thread = await prisma.channel.findUnique({
-            where: { id: params.message_id },
-          })
-          if (thread?.starterMessageId && thread.parentId === params.channel_id) {
-            dbMessage = await prisma.message.findUnique({
-              where: { id: thread.starterMessageId },
-            })
-          }
-        }
-        if (!dbMessage) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        const author = await prisma.user.findUniqueOrThrow({
-          where: { id: dbMessage.authorId },
-        })
-        const guildId = channel.guildId ?? undefined
-        const member = guildId
-          ? await prisma.guildMember.findUnique({
-              where: {
-                guildId_userId: { guildId, userId: dbMessage.authorId },
-              },
-              include: { user: true },
-            })
-          : null
-        return messageToAPI(dbMessage, author, guildId, member ?? undefined)
+        const message = await findMessageIn({ channelId: channel.id, messageId: params.message_id })
+        if (!message) throw unknownMessage()
+        const [apiMessage] = await withThreads(prisma, [await serializeMessage(message)])
+        return apiMessage!
       },
     })
     .route({
       method: 'PATCH',
       path: '/channels/:channel_id/messages/:message_id',
       async handler({ params, request }): Promise<APIMessage> {
-        const body =
-          (await request.json()) as RESTPatchAPIChannelMessageJSONBody
-        const channel = await prisma.channel.findUnique({
-          where: { id: params.channel_id },
-        })
-        if (!channel) {
-          throw new Response(
-            JSON.stringify({
-              code: 10003,
-              message: 'Unknown Channel',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
+        const channel = await prisma.channel.findUnique({ where: { id: params.channel_id } })
+        if (!channel) throw unknownChannel()
+        const message = await findMessageIn({ channelId: channel.id, messageId: params.message_id })
+        if (!message) throw unknownMessage()
+        if (message.authorId !== botUserId) {
+          throw discordError({ status: 403, code: 50005, message: 'Cannot edit a message authored by another user' })
         }
-        const existing = await prisma.message.findUnique({
-          where: { id: params.message_id },
-        })
-        if (!existing) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        await prisma.message.update({
-          where: { id: params.message_id },
-          data: {
-            content: body.content ?? existing.content,
-            editedTimestamp: new Date(),
-            ...(body.embeds ? { embeds: JSON.stringify(body.embeds) } : {}),
-            ...(body.components
-              ? { components: JSON.stringify(body.components) }
-              : {}),
-            ...(body.flags != null ? { flags: body.flags } : {}),
-          },
-        })
-        const dbMessage = await prisma.message.findUniqueOrThrow({
-          where: { id: params.message_id },
-        })
-        const author = await prisma.user.findUniqueOrThrow({
-          where: { id: dbMessage.authorId },
-        })
-        const guildId = channel.guildId ?? undefined
-        const member = guildId
-          ? await prisma.guildMember.findUnique({
-              where: {
-                guildId_userId: { guildId, userId: dbMessage.authorId },
-              },
-              include: { user: true },
-            })
-          : null
-        const apiMessage = messageToAPI(
-          dbMessage,
-          author,
-          guildId,
-          member ?? undefined,
-        )
-        gateway.broadcast(GatewayDispatchEvents.MessageUpdate, {
-          ...apiMessage,
-          guild_id: guildId,
-        })
-        return apiMessage
+        return editMessage({ message, body: await readMessageBody(request) })
       },
     })
     .route({
       method: 'DELETE',
       path: '/channels/:channel_id/messages/:message_id',
       async handler({ params }): Promise<Response> {
-        const channel = await prisma.channel.findUnique({
-          where: { id: params.channel_id },
-        })
-        if (!channel) {
-          throw new Response(
-            JSON.stringify({
-              code: 10003,
-              message: 'Unknown Channel',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        const existing = await prisma.message.findUnique({
-          where: { id: params.message_id },
-        })
-        if (!existing) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        await prisma.message.delete({ where: { id: params.message_id } })
-        gateway.broadcast(GatewayDispatchEvents.MessageDelete, {
-          id: params.message_id,
-          channel_id: params.channel_id,
-          guild_id: channel.guildId ?? undefined,
-        })
-        return new Response(null, { status: 204 })
+        const channel = await prisma.channel.findUnique({ where: { id: params.channel_id } })
+        if (!channel) throw unknownChannel()
+        const message = await findMessageIn({ channelId: channel.id, messageId: params.message_id })
+        if (!message) throw unknownMessage()
+        return deleteMessage(message)
       },
     })
     .route({
@@ -797,10 +999,7 @@ export function createServer({
             : null
           result.push(messageToAPI(msg, author, guildId, member ?? undefined))
         }
-        return new Response(JSON.stringify(result), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return Response.json(await withThreads(prisma, result))
       },
     })
     .route({
@@ -816,6 +1015,45 @@ export function createServer({
         }
         return new Response(null, { status: 204 })
       },
+    })
+
+    // --- Pins (the 2025 /messages/pins routes and the older /pins ones) ---
+
+    .route({
+      method: 'GET',
+      path: '/channels/:channel_id/messages/pins',
+      async handler({ params }): Promise<Response> {
+        const pins = await listPins(params.channel_id)
+        return Response.json({
+          items: pins.map((message) => ({ pinned_at: message.edited_timestamp ?? message.timestamp, message })),
+          has_more: false,
+        })
+      },
+    })
+    .route({
+      method: 'GET',
+      path: '/channels/:channel_id/pins',
+      handler: ({ params }) => listPins(params.channel_id),
+    })
+    .route({
+      method: 'PUT',
+      path: '/channels/:channel_id/messages/pins/:message_id',
+      handler: ({ params }) => setPinned({ channelId: params.channel_id, messageId: params.message_id, pinned: true }),
+    })
+    .route({
+      method: 'DELETE',
+      path: '/channels/:channel_id/messages/pins/:message_id',
+      handler: ({ params }) => setPinned({ channelId: params.channel_id, messageId: params.message_id, pinned: false }),
+    })
+    .route({
+      method: 'PUT',
+      path: '/channels/:channel_id/pins/:message_id',
+      handler: ({ params }) => setPinned({ channelId: params.channel_id, messageId: params.message_id, pinned: true }),
+    })
+    .route({
+      method: 'DELETE',
+      path: '/channels/:channel_id/pins/:message_id',
+      handler: ({ params }) => setPinned({ channelId: params.channel_id, messageId: params.message_id, pinned: false }),
     })
 
     // --- Reactions ---
@@ -838,19 +1076,8 @@ export function createServer({
             { status: 404, headers: { 'Content-Type': 'application/json' } },
           )
         }
-        const message = await prisma.message.findUnique({
-          where: { id: params.message_id },
-        })
-        if (!message) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
+        const message = await findMessageIn({ channelId: channel.id, messageId: params.message_id })
+        if (!message) throw unknownMessage()
         await prisma.reaction.upsert({
           where: {
             messageId_userId_emoji: {
@@ -881,6 +1108,7 @@ export function createServer({
       path: '/channels/:channel_id/messages/:message_id/reactions/:emoji/@me',
       async handler({ params }): Promise<Response> {
         const emoji = decodeURIComponent(params.emoji)
+        if (!(await findMessageIn({ channelId: params.channel_id, messageId: params.message_id }))) throw unknownMessage()
         await prisma.reaction.deleteMany({
           where: {
             messageId: params.message_id,
@@ -1081,62 +1309,16 @@ export function createServer({
             { status: 404, headers: { 'Content-Type': 'application/json' } },
           )
         }
-        const message = await prisma.message.findUnique({
-          where: { id: params.message_id },
+        return startThreadFromMessage({
+          prisma,
+          gateway,
+          channel,
+          messageId: params.message_id,
+          userId: botUserId,
+          name: body.name,
+          autoArchiveDuration: body.auto_archive_duration,
+          rateLimitPerUser: body.rate_limit_per_user ?? undefined,
         })
-        if (!message) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        // Real Discord returns 400 with code 160004 if a thread already
-        // exists for this message. Reproduce this so tests catch race
-        // conditions where multiple code paths try to create threads on
-        // the same starter message.
-        const existingThread = await prisma.channel.findFirst({
-          where: { starterMessageId: params.message_id },
-        })
-        if (existingThread) {
-          throw new Response(
-            JSON.stringify({
-              code: 160004,
-              message: 'A thread has already been created for this message',
-              errors: {},
-            }),
-            { status: 400, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        const threadId = generateSnowflake()
-        await prisma.channel.create({
-          data: {
-            id: threadId,
-            guildId: channel.guildId,
-            type: ChannelType.PublicThread,
-            name: body.name,
-            parentId: params.channel_id,
-            ownerId: botUserId,
-            autoArchiveDuration: body.auto_archive_duration ?? 1440,
-            archiveTimestamp: new Date(),
-            rateLimitPerUser: body.rate_limit_per_user ?? 0,
-            starterMessageId: params.message_id,
-            memberCount: 1,
-          },
-        })
-        await prisma.threadMember.create({
-          data: { channelId: threadId, userId: botUserId },
-        })
-        const thread = await prisma.channel.findUniqueOrThrow({
-          where: { id: threadId },
-        })
-        const apiChannel = channelToAPI(thread)
-        const withCreated = { ...apiChannel, newly_created: true }
-        gateway.broadcast(GatewayDispatchEvents.ThreadCreate, withCreated)
-        return withCreated as APIChannel
       },
     })
     .route({
@@ -1156,39 +1338,33 @@ export function createServer({
             { status: 404, headers: { 'Content-Type': 'application/json' } },
           )
         }
-        const existing = await prisma.threadMember.findUnique({
-          where: {
-            channelId_userId: {
-              channelId: params.channel_id,
-              userId: params.user_id,
-            },
-          },
-        })
-        if (!existing) {
-          await prisma.threadMember.create({
-            data: { channelId: params.channel_id, userId: params.user_id },
-          })
-          await prisma.channel.update({
-            where: { id: params.channel_id },
-            data: { memberCount: { increment: 1 } },
-          })
-          const threadMember = await prisma.threadMember.findUniqueOrThrow({
-            where: {
-              channelId_userId: {
-                channelId: params.channel_id,
-                userId: params.user_id,
-              },
-            },
-          })
-          gateway.broadcast(GatewayDispatchEvents.ThreadMembersUpdate, {
-            id: params.channel_id,
-            guild_id: channel.guildId,
-            member_count: channel.memberCount + 1,
-            added_members: [threadMemberToAPI(threadMember)],
-            removed_member_ids: [] as string[],
-          })
-        }
+        await setThreadMember({ prisma, gateway, channelId: channel.id, userId: resolveMe(params.user_id), joined: true })
         return new Response(null, { status: 204 })
+      },
+    })
+    .route({
+      method: 'DELETE',
+      path: '/channels/:channel_id/thread-members/:user_id',
+      async handler({ params }): Promise<Response> {
+        const channel = await prisma.channel.findUnique({ where: { id: params.channel_id } })
+        if (!channel) throw unknownChannel()
+        await setThreadMember({ prisma, gateway, channelId: channel.id, userId: resolveMe(params.user_id), joined: false })
+        return new Response(null, { status: 204 })
+      },
+    })
+    // Archived threads of one channel, newest first, all on one page.
+    .route({
+      method: 'GET',
+      path: '/channels/:channel_id/threads/archived/:kind',
+      async handler({ params }): Promise<APIThreadList & { has_more: boolean }> {
+        if (params.kind !== 'public' && params.kind !== 'private') throw discordError({ status: 404, code: 0, message: '404: Not Found' })
+        const types = params.kind === 'private' ? [ChannelType.PrivateThread] : [ChannelType.PublicThread, ChannelType.AnnouncementThread]
+        const threads = await prisma.channel.findMany({
+          where: { parentId: params.channel_id, archived: true, type: { in: types } },
+          orderBy: { archiveTimestamp: 'desc' },
+        })
+        const members = await prisma.threadMember.findMany({ where: { channelId: { in: threads.map((thread) => thread.id) } } })
+        return { threads: threads.map(channelToAPI), members: members.map(threadMemberToAPI), has_more: false }
       },
     })
     .route({
@@ -1595,166 +1771,28 @@ export function createServer({
       path: '/interactions/:interaction_id/:interaction_token/callback',
       async handler({ params, request }): Promise<Response> {
         // JSON.parse of unknown request body -- `as` is the only option
-        const body =
-          (await request.json()) as RESTPostAPIInteractionCallbackJSONBody
-
-        const existing = await prisma.interactionResponse.findUnique({
+        const body = (await request.json()) as RESTPostAPIInteractionCallbackJSONBody
+        const interaction = await prisma.interactionResponse.findUnique({
           where: { interactionId: params.interaction_id },
         })
-        if (!existing) {
-          throw new Response(
-            JSON.stringify({
-              code: 10062,
-              message: 'Unknown Interaction',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
+        if (!interaction || interaction.interactionToken !== params.interaction_token || isExpired(interaction)) {
+          throw unknownInteraction()
         }
-        if (existing.acknowledged) {
-          throw new Response(
-            JSON.stringify({
-              code: 40060,
-              message: 'Interaction has already been acknowledged',
-              errors: {},
-            }),
-            { status: 400, headers: { 'Content-Type': 'application/json' } },
-          )
+        if (interaction.acknowledged || respondingInteractions.has(interaction.interactionId)) {
+          throw discordError({ status: 400, code: 40060, message: 'Interaction has already been acknowledged' })
         }
-
-        const callbackType = body.type
-        let messageId: string | null = existing.messageId
-        const data = (
-          'data' in body ? body.data : null
-        ) as APIInteractionResponseCallbackData | null
-
-        // Type 4 (CHANNEL_MESSAGE_WITH_SOURCE) creates a message immediately
-        if (callbackType === InteractionResponseType.ChannelMessageWithSource) {
-          messageId = generateSnowflake()
-          await prisma.message.create({
-            data: {
-              id: messageId,
-              channelId: existing.channelId,
-              authorId: botUserId,
-              content: data?.content ?? '',
-              tts: data?.tts ?? false,
-              flags: data?.flags ?? 0,
-              embeds: JSON.stringify(data?.embeds ?? []),
-              components: JSON.stringify(data?.components ?? []),
-              webhookId: existing.applicationId,
-              applicationId: existing.applicationId,
-              type: MessageType.Default,
-            },
+        const data = ('data' in body ? body.data : null) as APIInteractionResponseCallbackData | null
+        // A callback that fails leaves the interaction open for another answer.
+        respondingInteractions.add(interaction.interactionId)
+        try {
+          const messageId = await respondToInteraction({ interaction, type: body.type, data })
+          await prisma.interactionResponse.update({
+            where: { interactionId: interaction.interactionId },
+            data: { acknowledged: true, type: body.type, messageId, data: data ? JSON.stringify(data) : null },
           })
-          await prisma.channel.update({
-            where: { id: existing.channelId },
-            data: {
-              lastMessageId: messageId,
-              messageCount: { increment: 1 },
-              totalMessageSent: { increment: 1 },
-            },
-          })
-          const dbMessage = await prisma.message.findUniqueOrThrow({
-            where: { id: messageId },
-          })
-          const author = await prisma.user.findUniqueOrThrow({
-            where: { id: botUserId },
-          })
-          const channel = await prisma.channel.findUnique({
-            where: { id: existing.channelId },
-          })
-          const guildId = channel?.guildId ?? undefined
-          const member = guildId
-            ? await prisma.guildMember.findUnique({
-                where: { guildId_userId: { guildId, userId: botUserId } },
-                include: { user: true },
-              })
-            : null
-          const apiMessage = messageToAPI(
-            dbMessage,
-            author,
-            guildId,
-            member ?? undefined,
-          )
-          gateway.broadcastMessageCreate(apiMessage, guildId ?? '')
-        } else if (callbackType === InteractionResponseType.UpdateMessage) {
-          messageId = existing.messageId
-          if (!messageId) {
-            throw new Response(
-              JSON.stringify({
-                code: 40060,
-                message: 'Interaction is not attached to a message',
-                errors: {},
-              }),
-              { status: 400, headers: { 'Content-Type': 'application/json' } },
-            )
-          }
-          const origMessage = await prisma.message.findUnique({
-            where: { id: messageId },
-          })
-          if (!origMessage) {
-            throw new Response(
-              JSON.stringify({
-                code: 10008,
-                message: 'Unknown Message',
-                errors: {},
-              }),
-              { status: 404, headers: { 'Content-Type': 'application/json' } },
-            )
-          }
-          await prisma.message.update({
-            where: { id: messageId },
-            data: {
-              content: data?.content ?? origMessage.content,
-              editedTimestamp: new Date(),
-              ...(data?.embeds ? { embeds: JSON.stringify(data.embeds) } : {}),
-              ...(data?.components
-                ? { components: JSON.stringify(data.components) }
-                : {}),
-              ...(data?.flags != null ? { flags: data.flags } : {}),
-            },
-          })
-          const dbMessage = await prisma.message.findUniqueOrThrow({
-            where: { id: messageId },
-          })
-          const author = await prisma.user.findUniqueOrThrow({
-            where: { id: dbMessage.authorId },
-          })
-          const channel = await prisma.channel.findUnique({
-            where: { id: dbMessage.channelId },
-          })
-          const guildId = channel?.guildId ?? undefined
-          const member = guildId
-            ? await prisma.guildMember.findUnique({
-                where: {
-                  guildId_userId: { guildId, userId: dbMessage.authorId },
-                },
-                include: { user: true },
-              })
-            : null
-          const apiMessage = messageToAPI(
-            dbMessage,
-            author,
-            guildId,
-            member ?? undefined,
-          )
-          gateway.broadcast(GatewayDispatchEvents.MessageUpdate, {
-            ...apiMessage,
-            guild_id: guildId,
-          })
+        } finally {
+          respondingInteractions.delete(interaction.interactionId)
         }
-
-        // Mark interaction as acknowledged and store the response
-        await prisma.interactionResponse.update({
-          where: { interactionId: params.interaction_id },
-          data: {
-            acknowledged: true,
-            type: callbackType,
-            messageId,
-            data: data ? JSON.stringify(data) : null,
-          },
-        })
-
         return new Response(null, { status: 204 })
       },
     })
@@ -1767,311 +1805,41 @@ export function createServer({
       method: 'POST',
       path: '/webhooks/:webhook_id/:webhook_token',
       async handler({ params, request }): Promise<APIMessage> {
-        // JSON.parse of unknown request body -- `as` is the only option
-        const body = (await request.json()) as RESTPostAPIChannelMessageJSONBody
-
-        // Look up the interaction to find which channel to post in
-        const interaction = await prisma.interactionResponse.findUnique({
-          where: { interactionToken: params.webhook_token },
-        })
-        if (!interaction) {
-          throw new Response(
-            JSON.stringify({
-              code: 10062,
-              message: 'Unknown Interaction',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-
-        const messageId = generateSnowflake()
-        await prisma.message.create({
-          data: {
-            id: messageId,
-            channelId: interaction.channelId,
-            authorId: botUserId,
-            content: body.content ?? '',
-            tts: body.tts ?? false,
-            flags: body.flags ?? 0,
-            embeds: JSON.stringify(body.embeds ?? []),
-            components: JSON.stringify(body.components ?? []),
-            webhookId: interaction.applicationId,
-            applicationId: interaction.applicationId,
-            type: MessageType.Default,
-          },
-        })
-        await prisma.channel.update({
-          where: { id: interaction.channelId },
-          data: {
-            lastMessageId: messageId,
-            messageCount: { increment: 1 },
-            totalMessageSent: { increment: 1 },
-          },
-        })
-        const dbMessage = await prisma.message.findUniqueOrThrow({
-          where: { id: messageId },
-        })
-        const author = await prisma.user.findUniqueOrThrow({
-          where: { id: botUserId },
-        })
-        const channel = await prisma.channel.findUnique({
-          where: { id: interaction.channelId },
-        })
-        const guildId = channel?.guildId ?? undefined
-        const member = guildId
-          ? await prisma.guildMember.findUnique({
-              where: { guildId_userId: { guildId, userId: botUserId } },
-              include: { user: true },
-            })
+        const interaction = await interactionByToken({ applicationId: params.webhook_id, token: params.webhook_token })
+        const body = await readMessageBody(request)
+        // The first follow-up after a deferral replaces the "is thinking..." message.
+        const original = interaction.type === InteractionResponseType.DeferredChannelMessageWithSource && interaction.messageId
+          ? await prisma.message.findUnique({ where: { id: interaction.messageId } })
           : null
-        const apiMessage = messageToAPI(
-          dbMessage,
-          author,
-          guildId,
-          member ?? undefined,
-        )
-        gateway.broadcastMessageCreate(apiMessage, guildId ?? '')
-        return apiMessage
+        if (original && original.flags & MessageFlags.Loading) return editMessage({ message: original, body })
+        return createInteractionMessage({ interaction, body })
       },
     })
     .route({
       method: 'GET',
       path: '/webhooks/:webhook_id/:webhook_token/messages/:message_id',
       async handler({ params }): Promise<APIMessage> {
-        const resolvedId = resolveWebhookMessageId(params.message_id)
-        const messageId = await (async () => {
-          if (resolvedId === '@original') {
-            const interaction = await prisma.interactionResponse.findUnique({
-              where: { interactionToken: params.webhook_token },
-            })
-            if (!interaction || !interaction.messageId) {
-              throw new Response(
-                JSON.stringify({
-                  code: 10008,
-                  message: 'Unknown Message',
-                  errors: {},
-                }),
-                {
-                  status: 404,
-                  headers: { 'Content-Type': 'application/json' },
-                },
-              )
-            }
-            return interaction.messageId
-          }
-          return resolvedId
-        })()
-
-        const dbMessage = await prisma.message.findUnique({
-          where: { id: messageId },
-        })
-        if (!dbMessage) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        const author = await prisma.user.findUniqueOrThrow({
-          where: { id: dbMessage.authorId },
-        })
-        const channel = await prisma.channel.findUnique({
-          where: { id: dbMessage.channelId },
-        })
-        const guildId = channel?.guildId ?? undefined
-        const member = guildId
-          ? await prisma.guildMember.findUnique({
-              where: {
-                guildId_userId: { guildId, userId: dbMessage.authorId },
-              },
-              include: { user: true },
-            })
-          : null
-        return messageToAPI(dbMessage, author, guildId, member ?? undefined)
+        const interaction = await interactionByToken({ applicationId: params.webhook_id, token: params.webhook_token })
+        const message = await interactionMessage({ interaction, messageId: params.message_id })
+        const [apiMessage] = await withThreads(prisma, [await serializeMessage(message)])
+        return apiMessage!
       },
     })
     .route({
       method: 'PATCH',
       path: '/webhooks/:webhook_id/:webhook_token/messages/:message_id',
       async handler({ params, request }): Promise<APIMessage> {
-        const body =
-          (await request.json()) as RESTPatchAPIChannelMessageJSONBody
-        const resolvedId = resolveWebhookMessageId(params.message_id)
-
-        // For @original, look up the interaction response's messageId.
-        // If deferred (no messageId yet), create the message on first edit.
-        let wasNewlyCreated = false
-        const messageId = await (async () => {
-          if (resolvedId === '@original') {
-            const interaction = await prisma.interactionResponse.findUnique({
-              where: { interactionToken: params.webhook_token },
-            })
-            if (!interaction) {
-              throw new Response(
-                JSON.stringify({
-                  code: 10062,
-                  message: 'Unknown Interaction',
-                  errors: {},
-                }),
-                {
-                  status: 404,
-                  headers: { 'Content-Type': 'application/json' },
-                },
-              )
-            }
-            if (!interaction.messageId) {
-              // Deferred interaction -- create the message on first edit
-              const newId = generateSnowflake()
-              await prisma.message.create({
-                data: {
-                  id: newId,
-                  channelId: interaction.channelId,
-                  authorId: botUserId,
-                  content: body.content ?? '',
-                  flags: body.flags ?? 0,
-                  embeds: JSON.stringify(body.embeds ?? []),
-                  components: JSON.stringify(body.components ?? []),
-                  webhookId: interaction.applicationId,
-                  applicationId: interaction.applicationId,
-                  type: MessageType.Default,
-                },
-              })
-              await prisma.channel.update({
-                where: { id: interaction.channelId },
-                data: {
-                  lastMessageId: newId,
-                  messageCount: { increment: 1 },
-                  totalMessageSent: { increment: 1 },
-                },
-              })
-              await prisma.interactionResponse.update({
-                where: { interactionId: interaction.interactionId },
-                data: { messageId: newId },
-              })
-              wasNewlyCreated = true
-              return newId
-            }
-            return interaction.messageId
-          }
-          return resolvedId
-        })()
-
-        const existing = await prisma.message.findUnique({
-          where: { id: messageId },
-        })
-        if (!existing) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-
-        // Skip the DB update if we just created the message (deferred case)
-        if (!wasNewlyCreated) {
-          await prisma.message.update({
-            where: { id: messageId },
-            data: {
-              content: body.content ?? existing.content,
-              editedTimestamp: new Date(),
-              ...(body.embeds ? { embeds: JSON.stringify(body.embeds) } : {}),
-              ...(body.components
-                ? { components: JSON.stringify(body.components) }
-                : {}),
-              ...(body.flags != null ? { flags: body.flags } : {}),
-            },
-          })
-        }
-
-        const dbMessage = await prisma.message.findUniqueOrThrow({
-          where: { id: messageId },
-        })
-        const author = await prisma.user.findUniqueOrThrow({
-          where: { id: dbMessage.authorId },
-        })
-        const channel = await prisma.channel.findUnique({
-          where: { id: dbMessage.channelId },
-        })
-        const guildId = channel?.guildId ?? undefined
-        const member = guildId
-          ? await prisma.guildMember.findUnique({
-              where: {
-                guildId_userId: { guildId, userId: dbMessage.authorId },
-              },
-              include: { user: true },
-            })
-          : null
-        const apiMessage = messageToAPI(
-          dbMessage,
-          author,
-          guildId,
-          member ?? undefined,
-        )
-        gateway.broadcast(GatewayDispatchEvents.MessageUpdate, {
-          ...apiMessage,
-          guild_id: guildId,
-        })
-        return apiMessage
+        const interaction = await interactionByToken({ applicationId: params.webhook_id, token: params.webhook_token })
+        const message = await interactionMessage({ interaction, messageId: params.message_id })
+        return editMessage({ message, body: await readMessageBody(request) })
       },
     })
     .route({
       method: 'DELETE',
       path: '/webhooks/:webhook_id/:webhook_token/messages/:message_id',
       async handler({ params }): Promise<Response> {
-        const resolvedId = resolveWebhookMessageId(params.message_id)
-        const messageId = await (async () => {
-          if (resolvedId === '@original') {
-            const interaction = await prisma.interactionResponse.findUnique({
-              where: { interactionToken: params.webhook_token },
-            })
-            if (!interaction || !interaction.messageId) {
-              throw new Response(
-                JSON.stringify({
-                  code: 10008,
-                  message: 'Unknown Message',
-                  errors: {},
-                }),
-                {
-                  status: 404,
-                  headers: { 'Content-Type': 'application/json' },
-                },
-              )
-            }
-            return interaction.messageId
-          }
-          return resolvedId
-        })()
-
-        const dbMessage = await prisma.message.findUnique({
-          where: { id: messageId },
-        })
-        if (!dbMessage) {
-          throw new Response(
-            JSON.stringify({
-              code: 10008,
-              message: 'Unknown Message',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        const channel = await prisma.channel.findUnique({
-          where: { id: dbMessage.channelId },
-        })
-        await prisma.message.delete({ where: { id: messageId } })
-        gateway.broadcast(GatewayDispatchEvents.MessageDelete, {
-          id: messageId,
-          channel_id: dbMessage.channelId,
-          guild_id: channel?.guildId ?? undefined,
-        })
-        return new Response(null, { status: 204 })
+        const interaction = await interactionByToken({ applicationId: params.webhook_id, token: params.webhook_token })
+        return deleteMessage(await interactionMessage({ interaction, messageId: params.message_id }))
       },
     })
 
@@ -2150,9 +1918,11 @@ export function createServer({
   }
 }
 
+// Loopback only: whoever reaches this port can act as any user.
 export function startServer(components: ServerComponents): Promise<number> {
   return new Promise((resolve, reject) => {
-    components.httpServer.listen(0, () => {
+    components.httpServer.once('error', reject)
+    components.httpServer.listen(0, '127.0.0.1', () => {
       const address = components.httpServer.address()
       if (!address || typeof address === 'string') {
         reject(new Error('Failed to get server address'))
@@ -2173,5 +1943,7 @@ export function stopServer(components: ServerComponents): Promise<void> {
     components.httpServer.close(() => {
       resolve()
     })
+    // Keep-alive connections would hold close() open until they time out.
+    components.httpServer.closeAllConnections()
   })
 }

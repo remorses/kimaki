@@ -283,6 +283,65 @@ describe('messages and reactions', () => {
     `)
   })
 
+  test('message routes stay in their channel, bots edit only their own messages and edits keep attachments', async () => {
+    const guild = client.guilds.cache.first()!
+    const channel = await guild.channels.create({ name: 'scoped', type: ChannelType.GuildText })
+    const elsewhere = await guild.channels.create({ name: 'elsewhere', type: ChannelType.GuildText })
+    const userMessage = await discord.channel(channel.id).user(testUserId).sendMessage({ content: 'mine' })
+    const sent = await channel.send({ content: 'with file', files: [{ attachment: Buffer.from('a'), name: 'a.txt' }] })
+    const errorCode = (promise: Promise<unknown>) => promise.then(() => 'ok', (error: { code?: number }) => error.code)
+    expect({
+      fetchFromOtherChannel: await errorCode(elsewhere.messages.fetch(sent.id)),
+      editUserMessage: await errorCode(client.rest.patch(`/channels/${channel.id}/messages/${userMessage.id}`, { body: { content: 'x' } })),
+      editKeepsFile: (await sent.edit({ content: 'edited' })).attachments.map((file) => file.name),
+      editDropsFile: (await sent.edit({ attachments: [] })).attachments.size,
+    }).toMatchInlineSnapshot(`
+      {
+        "editDropsFile": 0,
+        "editKeepsFile": [
+          "a.txt",
+        ],
+        "editUserMessage": 50005,
+        "fetchFromOtherChannel": 10008,
+      }
+    `)
+    expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
+      "--- from: user (TestUser)
+      mine
+      --- from: assistant (TestBot)
+      edited"
+    `)
+  })
+
+  test('pins and mentions', async () => {
+    const guild = client.guilds.cache.first()!
+    const channel = await guild.channels.create({ name: 'pins', type: ChannelType.GuildText })
+    const received = new Promise<DjsMessage>((resolve) => client.once('messageCreate', resolve))
+    const message = await discord.channel(channel.id).user(testUserId).sendMessage({ content: 'pin me' })
+    await received
+    await (await channel.messages.fetch(message.id)).pin()
+    const announce = await discord.simulateUserMessage({ channelId: channel.id, userId: testUserId, content: '@everyone lunch', mentionEveryone: true })
+    expect({
+      pins: (await channel.messages.fetchPins()).items.map((pin) => pin.message.content),
+      everyone: announce.mention_everyone,
+    }).toMatchInlineSnapshot(`
+      {
+        "everyone": true,
+        "pins": [
+          "pin me",
+        ],
+      }
+    `)
+    expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
+      "--- from: user (TestUser)
+      pin me
+      --- from: assistant (TestBot)
+      [pinned a message]
+      --- from: user (TestUser)
+      @everyone lunch"
+    `)
+  })
+
   test('getMessageVisibleText flattens Separator and TextDisplay', () => {
     expect(
       getMessageVisibleText({

@@ -96,8 +96,9 @@ export function channelToAPI(channel: Channel): APIChannel {
     type: channel.type,
     guild_id: channel.guildId ?? undefined,
     name: channel.name ?? undefined,
-    topic: channel.topic ?? undefined,
-    parent_id: channel.parentId ?? undefined,
+    // null, not absent, like Discord: clients keep the old value of an absent field.
+    topic: channel.topic ?? null,
+    parent_id: channel.parentId ?? null,
     position: channel.position,
     last_message_id: channel.lastMessageId ?? undefined,
     rate_limit_per_user: channel.rateLimitPerUser,
@@ -176,6 +177,24 @@ export function guildToAPI(guild: Guild & { roles: Role[] }): APIGuild {
   }
 }
 
+// Discord's interaction_metadata on a bot's reply to an interaction. `name` is
+// set for slash commands, which also carry the older `interaction` field.
+export type StoredInteractionMetadata = {
+  id: string
+  type: number
+  user: APIUser
+  name?: string
+  interacted_message_id?: string
+}
+
+function interactionFields(metadata: StoredInteractionMetadata) {
+  const { name, ...rest } = metadata
+  return {
+    interaction_metadata: { ...rest, authorizing_integration_owners: {}, ...(name && { name, command_type: 1 }) },
+    ...(name && { interaction: { id: metadata.id, type: metadata.type, name, user: metadata.user } }),
+  }
+}
+
 export function messageToAPI(
   message: Message,
   author: User,
@@ -195,13 +214,14 @@ export function messageToAPI(
     edited_timestamp: message.editedTimestamp ? isoTimestamp(message.editedTimestamp) : null,
     tts: message.tts,
     mention_everyone: message.mentionEveryone,
-    mentions: [] as APIUser[],
+    mentions: JSON.parse(message.mentions) as APIUser[],
     mention_roles: JSON.parse(message.mentionRoles) as string[],
     attachments: JSON.parse(message.attachments),
     embeds: JSON.parse(message.embeds),
     pinned: message.pinned,
     type: message.type,
-    ...(message.flags ? { flags: message.flags } : {}),
+    // Always sent, like Discord: discord.js keeps a cached value when it is absent.
+    flags: message.flags,
     ...(message.components && message.components !== '[]'
       ? { components: JSON.parse(message.components) }
       : {}),
@@ -215,6 +235,9 @@ export function messageToAPI(
     ...(message.nonce ? { nonce: message.nonce } : {}),
     ...(message.webhookId ? { webhook_id: message.webhookId } : {}),
     ...(message.applicationId ? { application_id: message.applicationId } : {}),
+    ...(message.interactionMetadata
+      ? interactionFields(JSON.parse(message.interactionMetadata) as StoredInteractionMetadata)
+      : {}),
     ...(message.messageReference
       ? { message_reference: JSON.parse(message.messageReference) }
       : {}),

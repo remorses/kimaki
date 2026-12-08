@@ -159,6 +159,7 @@ test('/<agent>-agent without a prompt switches the coordinator agent and starts 
     "Switched to **thinker** agent for this session
     Model: \`deterministic-provider/deterministic-thinker\`
     The agent changes from the next step.
+    -# Switched model to Thinker
     -# Switched agent to Thinker
     --- from: user (tommy)
     Think empty-agent-marker

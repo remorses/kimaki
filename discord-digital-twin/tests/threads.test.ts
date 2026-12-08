@@ -203,6 +203,102 @@ describe('threads and channels', () => {
     expect(dbThread!.type).toBe(ChannelType.PublicThread)
   })
 
+  test('a thread started from a message has its ID and the starter message carries it', async () => {
+    const guild = client.guilds.cache.first()!
+    const channel = await guild.channels.create({ name: 'starters', type: ChannelType.GuildText })
+    const message = await channel.send('Starter')
+    const thread = await message.startThread({ name: 'from-message' })
+    const starter = await thread.fetchStarterMessage()
+    const fetched = await channel.messages.fetch({ message: message.id, force: true })
+    const rename = await discord.channel(channel.id).user(testUserId).renameThread({ name: 'not a thread' }).catch(() => null)
+    const errorCode = (promise: Promise<unknown>) => promise.then(() => 'ok', (error: { code?: number }) => error.code)
+    expect({
+      sameId: thread.id === message.id,
+      starter: starter?.content,
+      hasThread: fetched.hasThread,
+      fetchedThread: fetched.thread?.name,
+      secondThread: await errorCode(client.rest.post(`/channels/${channel.id}/messages/${message.id}/threads`, { body: { name: 'again' } })),
+      fromSystemMessage: rename && (await errorCode(client.rest.post(`/channels/${channel.id}/messages/${rename.id}/threads`, { body: { name: 'x' } }))),
+    }).toMatchInlineSnapshot(`
+      {
+        "fetchedThread": "from-message",
+        "fromSystemMessage": 50021,
+        "hasThread": true,
+        "sameId": true,
+        "secondThread": 160004,
+        "starter": "Starter",
+      }
+    `)
+    expect(await discord.thread(thread.id).text()).toMatchInlineSnapshot(`
+      "--- from: assistant (TestBot)
+      Starter"
+    `)
+  })
+
+  test('join and leave with @me, archived threads, and GUILD_CREATE lists only active threads', async () => {
+    const guild = client.guilds.cache.first()!
+    const channel = await guild.channels.create({ name: 'thread-lists', type: ChannelType.GuildText })
+    const active = await channel.threads.create({ name: 'active' })
+    const archived = await channel.threads.create({ name: 'archived' })
+    await archived.setArchived(true)
+    await active.leave()
+    const afterLeave = await discord.thread(active.id).getMemberIds()
+    await active.join()
+    const fresh = new Client({ intents: [GatewayIntentBits.Guilds], rest: { api: discord.restUrl, version: '10' } })
+    const ready = new Promise<void>((resolve) => fresh.once('clientReady', () => resolve()))
+    await fresh.login(discord.botToken)
+    await ready
+    const cached = fresh.guilds.cache.first()!.channels.cache
+    fresh.destroy()
+    expect({
+      afterLeave,
+      afterJoin: (await discord.thread(active.id).getMemberIds()).map((id) => (id === discord.botUserId ? 'bot' : id)),
+      archivedList: (await channel.threads.fetchArchived()).threads.map((thread) => thread.name),
+      guildCreate: { active: cached.has(active.id), archived: cached.has(archived.id), parent: cached.has(channel.id) },
+    }).toMatchInlineSnapshot(`
+      {
+        "afterJoin": [
+          "bot",
+        ],
+        "afterLeave": [],
+        "archivedList": [
+          "archived",
+        ],
+        "guildCreate": {
+          "active": true,
+          "archived": false,
+          "parent": true,
+        },
+      }
+    `)
+  })
+
+  test('deleting a category keeps its channels; deleting a channel deletes its threads', async () => {
+    const guild = client.guilds.cache.first()!
+    const category = await guild.channels.create({ name: 'category', type: ChannelType.GuildCategory })
+    const child = await guild.channels.create({ name: 'child', type: ChannelType.GuildText, parent: category.id })
+    const thread = await child.threads.create({ name: 'child-thread' })
+    const events: string[] = []
+    client.on('channelUpdate', (_old, channel) => events.push(`update ${'name' in channel ? channel.name : ''} parent=${'parentId' in channel ? channel.parentId : ''}`))
+    client.on('threadDelete', (deleted) => events.push(`thread delete ${deleted.name}`))
+    client.on('channelDelete', (deleted) => events.push(`delete ${'name' in deleted ? deleted.name : ''}`))
+    await discord.simulateChannelDelete({ channelId: category.id })
+    await discord.simulateChannelDelete({ channelId: child.id })
+    await expect.poll(() => events.length).toBe(4)
+    client.removeAllListeners('channelUpdate').removeAllListeners('threadDelete').removeAllListeners('channelDelete')
+    expect({ events, threadGone: !(await discord.prisma.channel.findUnique({ where: { id: thread.id } })) }).toMatchInlineSnapshot(`
+      {
+        "events": [
+          "update child parent=null",
+          "delete category",
+          "thread delete child-thread",
+          "delete child",
+        ],
+        "threadGone": true,
+      }
+    `)
+  })
+
   test('getThreads returns threads for parent channel', async () => {
     const threads = await discord.channel(channelId).getThreads()
     expect(threads.length).toBeGreaterThanOrEqual(2)

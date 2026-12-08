@@ -3,14 +3,17 @@
 // can connect to. Used for automated testing of the Kimaki bot without
 // hitting real Discord.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import url from 'node:url'
 import {
+  ApplicationCommandOptionType,
   ChannelType,
   GatewayDispatchEvents,
   InteractionType,
   ComponentType,
+  MessageFlags,
   MessageType,
 } from 'discord-api-types/v10'
 import type {
@@ -20,6 +23,8 @@ import type {
   APIAttachment,
   APIInteraction,
   APIMessageReference,
+  APIRole,
+  APIUser,
 } from 'discord-api-types/v10'
 import { createPrismaClient, type PrismaClient } from './db.js'
 import { generateSnowflake } from './snowflake.js'
@@ -27,6 +32,9 @@ import {
   createServer,
   startServer,
   stopServer,
+  pinMessage,
+  setThreadMember,
+  startThreadFromMessage,
   type ServerComponents,
   type TypingEventRecord,
 } from './server.js'
@@ -36,9 +44,11 @@ import {
   userToAPI,
   guildToAPI,
   memberToAPI,
+  roleToAPI,
   channelToAPI,
   messageToAPI,
   isoTimestamp,
+  type StoredInteractionMetadata,
 } from './serializers.js'
 
 const MAX_VITEST_WAIT_TIMEOUT_MS = 10_000
@@ -172,6 +182,21 @@ export type DigitalDiscordModalField = {
   value: string
 }
 
+type SelectComponentType =
+  | ComponentType.StringSelect
+  | ComponentType.UserSelect
+  | ComponentType.RoleSelect
+  | ComponentType.MentionableSelect
+  | ComponentType.ChannelSelect
+
+// String values of the options (and nested subcommand options) of these types.
+function commandOptionValues({ options, types }: { options: DigitalDiscordCommandOption[]; types: number[] }): string[] {
+  return options.flatMap((option) => [
+    ...(types.includes(option.type) && typeof option.value === 'string' ? [option.value] : []),
+    ...commandOptionValues({ options: option.options ?? [], types }),
+  ])
+}
+
 export type DigitalDiscordMessagePredicate = (message: APIMessage) => boolean
 export type DigitalDiscordThreadPredicate = (thread: APIChannel) => boolean
 export type DigitalDiscordTypingEvent = TypingEventRecord
@@ -183,6 +208,12 @@ type DigitalDiscordInteractionEvent = {
   componentType?: ComponentType
   values?: string[]
 }
+
+const THREAD_TYPES: number[] = [ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread]
+
+// Discord's permission integer with every permission set.
+const ALL_PERMISSIONS = '1099511627775'
+const INTERACTION_TOKEN_BYTES = 32
 
 function compareSnowflakeDesc(a: string, b: string): number {
   try {
@@ -336,9 +367,15 @@ export class DigitalDiscord {
   }
 
   // A user joins a voice channel (channelId) or leaves voice (null).
-  async setUserVoiceChannel({ userId, guildId, channelId }: { userId: string; guildId: string; channelId: string | null }): Promise<void> {
+  async setUserVoiceChannel({
+    userId,
+    guildId,
+    channelId,
+    selfMute = false,
+    selfDeaf = false,
+  }: { userId: string; guildId: string; channelId: string | null; selfMute?: boolean; selfDeaf?: boolean }): Promise<void> {
     if (!this.server) throw new Error('DigitalDiscord is not started')
-    this.server.gateway.setVoiceState({ guildId, channelId, userId, sessionId: `user-${userId}` })
+    this.server.gateway.setVoiceState({ guildId, channelId, userId, sessionId: `user-${userId}`, selfMute, selfDeaf })
   }
 
   // gatewayProxy mode: what the website's OAuth callback does (a
@@ -463,6 +500,11 @@ export class DigitalDiscord {
     attachments,
     messageReference,
     type = MessageType.Default,
+    flags = 0,
+    nonce,
+    mentions = [],
+    mentionEveryone = false,
+    mentionRoles = [],
   }: {
     channelId: string
     userId: string
@@ -471,6 +513,15 @@ export class DigitalDiscord {
     attachments?: APIAttachment[]
     messageReference?: APIMessageReference
     type?: MessageType
+    // e.g. MessageFlags.IsVoiceMessage
+    flags?: number
+    // Echoed in MESSAGE_CREATE, like the nonce a Discord client sends.
+    nonce?: string
+    // Discord's mentions, mention_everyone and mention_roles. Discord
+    // computes them from the text; the test passes what it expects.
+    mentions?: APIUser[]
+    mentionEveryone?: boolean
+    mentionRoles?: string[]
   }): Promise<APIMessage> {
     if (!this.server) {
       throw new Error('Server not started')
@@ -482,9 +533,14 @@ export class DigitalDiscord {
         channelId,
         authorId: userId,
         type,
+        flags,
+        nonce: nonce ?? null,
         content,
         embeds: JSON.stringify(embeds ?? []),
         attachments: JSON.stringify(attachments ?? []),
+        mentions: JSON.stringify(mentions),
+        mentionEveryone,
+        mentionRoles: JSON.stringify(mentionRoles),
         messageReference: messageReference
           ? JSON.stringify(messageReference)
           : null,
@@ -552,13 +608,157 @@ export class DigitalDiscord {
   }
 
   // A user deletes a channel in the Discord UI: CHANNEL_DELETE, then REST
-  // calls for it answer 404 Unknown Channel.
+  // calls for it answer 404 Unknown Channel. Like Discord, its threads go
+  // with it (THREAD_DELETE) and the channels of a deleted category stay,
+  // without a category (CHANNEL_UPDATE).
   async simulateChannelDelete({ channelId }: { channelId: string }): Promise<void> {
     if (!this.server) {
       throw new Error('Server not started')
     }
+    const gateway = this.server.gateway
+    for (const child of await this.prisma.channel.findMany({ where: { parentId: channelId } })) {
+      if (THREAD_TYPES.includes(child.type)) {
+        await this.prisma.channel.delete({ where: { id: child.id } })
+        gateway.broadcast(GatewayDispatchEvents.ThreadDelete, { id: child.id, guild_id: child.guildId, parent_id: child.parentId, type: child.type })
+        continue
+      }
+      const moved = await this.prisma.channel.update({ where: { id: child.id }, data: { parentId: null } })
+      gateway.broadcast(GatewayDispatchEvents.ChannelUpdate, channelToAPI(moved))
+    }
     const channel = await this.prisma.channel.delete({ where: { id: channelId } })
-    this.server.gateway.broadcast(GatewayDispatchEvents.ChannelDelete, channelToAPI(channel))
+    gateway.broadcast(GatewayDispatchEvents.ChannelDelete, channelToAPI(channel))
+  }
+
+  // A user adds or removes a unicode emoji reaction in the Discord UI.
+  async simulateUserReaction({
+    channelId,
+    messageId,
+    userId,
+    emoji,
+    remove = false,
+  }: { channelId: string; messageId: string; userId: string; emoji: string; remove?: boolean }): Promise<void> {
+    if (!this.server) throw new Error('Server not started')
+    const channel = await this.prisma.channel.findUniqueOrThrow({ where: { id: channelId } })
+    const key = { messageId_userId_emoji: { messageId, userId, emoji } }
+    if (remove) await this.prisma.reaction.deleteMany({ where: { messageId, userId, emoji } })
+    else await this.prisma.reaction.upsert({ where: key, create: { messageId, userId, emoji }, update: {} })
+    this.server.gateway.broadcast(remove ? GatewayDispatchEvents.MessageReactionRemove : GatewayDispatchEvents.MessageReactionAdd, {
+      user_id: userId,
+      channel_id: channelId,
+      message_id: messageId,
+      guild_id: channel.guildId ?? undefined,
+      emoji: { id: null, name: emoji },
+    })
+  }
+
+  // A user pins or unpins a message in the Discord UI.
+  async simulateUserPin({ channelId, messageId, userId, pinned }: { channelId: string; messageId: string; userId: string; pinned: boolean }): Promise<void> {
+    if (!this.server) throw new Error('Server not started')
+    await pinMessage({ prisma: this.prisma, gateway: this.server.gateway, channelId, messageId, userId, pinned })
+  }
+
+  // A user starts a thread from a message in the Discord UI.
+  async simulateUserThreadFromMessage({ channelId, messageId, userId, name }: { channelId: string; messageId: string; userId: string; name: string }): Promise<APIChannel> {
+    if (!this.server) throw new Error('Server not started')
+    const channel = await this.prisma.channel.findUniqueOrThrow({ where: { id: channelId } })
+    return startThreadFromMessage({ prisma: this.prisma, gateway: this.server.gateway, channel, messageId, userId, name })
+  }
+
+  // A user archives or unarchives a thread in the Discord UI.
+  async simulateThreadArchive({ channelId, archived }: { channelId: string; archived: boolean }): Promise<APIChannel> {
+    if (!this.server) throw new Error('Server not started')
+    const thread = await this.prisma.channel.update({ where: { id: channelId }, data: { archived, archiveTimestamp: new Date() } })
+    const apiThread = channelToAPI(thread)
+    this.server.gateway.broadcast(GatewayDispatchEvents.ThreadUpdate, apiThread)
+    return apiThread
+  }
+
+  // A user joins or leaves a thread. Returns false when nothing changed.
+  async simulateThreadMember({ channelId, userId, joined }: { channelId: string; userId: string; joined: boolean }): Promise<boolean> {
+    if (!this.server) throw new Error('Server not started')
+    return setThreadMember({ prisma: this.prisma, gateway: this.server.gateway, channelId, userId, joined })
+  }
+
+  // A user joins or leaves the guild: GUILD_MEMBER_ADD or GUILD_MEMBER_REMOVE.
+  async addGuildMember({ guildId = this.guildId, userId }: { guildId?: string; userId: string }): Promise<void> {
+    if (!this.server) throw new Error('Server not started')
+    const key = { guildId_userId: { guildId, userId } }
+    if (await this.prisma.guildMember.findUnique({ where: key })) return
+    const member = await this.prisma.guildMember.create({ data: { guildId, userId }, include: { user: true } })
+    this.server.gateway.broadcast(GatewayDispatchEvents.GuildMemberAdd, { ...memberToAPI(member), guild_id: guildId })
+  }
+
+  async removeGuildMember({ guildId = this.guildId, userId }: { guildId?: string; userId: string }): Promise<void> {
+    if (!this.server) throw new Error('Server not started')
+    const key = { guildId_userId: { guildId, userId } }
+    const member = await this.prisma.guildMember.findUnique({ where: key, include: { user: true } })
+    if (!member) return
+    await this.prisma.guildMember.delete({ where: key })
+    this.server.gateway.broadcast(GatewayDispatchEvents.GuildMemberRemove, { guild_id: guildId, user: userToAPI(member.user) })
+  }
+
+  // Roles, like Server Settings > Roles: GUILD_ROLE_CREATE, UPDATE and DELETE.
+  async createRole({
+    guildId = this.guildId,
+    name,
+    color = 0,
+    permissions = '0',
+    mentionable = false,
+  }: { guildId?: string; name: string; color?: number; permissions?: string; mentionable?: boolean }): Promise<APIRole> {
+    if (!this.server) throw new Error('Server not started')
+    const top = await this.prisma.role.aggregate({ where: { guildId }, _max: { position: true } })
+    const role = await this.prisma.role.create({
+      data: { id: generateSnowflake(), guildId, name, color, permissions, mentionable, position: (top._max.position ?? 0) + 1 },
+    })
+    const apiRole = roleToAPI(role)
+    this.server.gateway.broadcast(GatewayDispatchEvents.GuildRoleCreate, { guild_id: guildId, role: apiRole })
+    return apiRole
+  }
+
+  async updateRole({
+    guildId = this.guildId,
+    roleId,
+    name,
+    color,
+    permissions,
+    mentionable,
+  }: { guildId?: string; roleId: string; name?: string; color?: number; permissions?: string; mentionable?: boolean }): Promise<APIRole> {
+    if (!this.server) throw new Error('Server not started')
+    const role = await this.prisma.role.update({
+      where: { id: roleId, guildId },
+      data: {
+        ...(name !== undefined && { name }),
+        ...(color !== undefined && { color }),
+        ...(permissions !== undefined && { permissions }),
+        ...(mentionable !== undefined && { mentionable }),
+      },
+    })
+    const apiRole = roleToAPI(role)
+    this.server.gateway.broadcast(GatewayDispatchEvents.GuildRoleUpdate, { guild_id: guildId, role: apiRole })
+    return apiRole
+  }
+
+  // Like Discord, members who had the role lose it (GUILD_MEMBER_UPDATE).
+  async deleteRole({ guildId = this.guildId, roleId }: { guildId?: string; roleId: string }): Promise<void> {
+    if (!this.server) throw new Error('Server not started')
+    await this.prisma.role.delete({ where: { id: roleId, guildId } })
+    for (const member of await this.prisma.guildMember.findMany({ where: { guildId } })) {
+      const roles = JSON.parse(member.roles) as string[]
+      if (!roles.includes(roleId)) continue
+      await this.setMemberRoles({ guildId, userId: member.userId, roles: roles.filter((role) => role !== roleId) })
+    }
+    this.server.gateway.broadcast(GatewayDispatchEvents.GuildRoleDelete, { guild_id: guildId, role_id: roleId })
+  }
+
+  // Sets a member's roles: GUILD_MEMBER_UPDATE.
+  async setMemberRoles({ guildId = this.guildId, userId, roles }: { guildId?: string; userId: string; roles: string[] }): Promise<void> {
+    if (!this.server) throw new Error('Server not started')
+    const member = await this.prisma.guildMember.update({
+      where: { guildId_userId: { guildId, userId } },
+      data: { roles: JSON.stringify([...new Set(roles)]) },
+      include: { user: true },
+    })
+    this.server.gateway.broadcast(GatewayDispatchEvents.GuildMemberUpdate, { ...memberToAPI(member), guild_id: guildId })
   }
 
   async simulateUserMessageEdit({
@@ -671,8 +871,24 @@ export class DigitalDiscord {
       throw new Error('Server not started')
     }
     const interactionId = generateSnowflake()
-    const interactionToken = `test-interaction-token-${interactionId}`
-    const resolvedGuildId = guildId ?? this.guildId
+    // Random like Discord's: the token is the only credential its callback
+    // and webhook routes accept.
+    const interactionToken = crypto.randomBytes(INTERACTION_TOKEN_BYTES).toString('base64url')
+    const channel = await this.prisma.channel.findUnique({
+      where: { id: channelId },
+    })
+    const resolvedGuildId = guildId ?? channel?.guildId ?? this.guildId
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+    })
+    const commandName = type === InteractionType.ApplicationCommand && typeof data?.['name'] === 'string' ? data['name'] : undefined
+    const metadata: StoredInteractionMetadata = {
+      id: interactionId,
+      type,
+      user: userToAPI(user),
+      ...(commandName && { name: commandName }),
+      ...(messageId && { interacted_message_id: messageId }),
+    }
 
     // Pre-create the InteractionResponse row so the callback endpoint can find it
     await this.prisma.interactionResponse.create({
@@ -684,19 +900,14 @@ export class DigitalDiscord {
         type: 0, // placeholder, updated when callback is received
         messageId: messageId ?? null,
         acknowledged: false,
+        metadata: JSON.stringify(metadata),
       },
     })
 
     // Build the INTERACTION_CREATE gateway payload
-    const user = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-    })
     const member = await this.prisma.guildMember.findUnique({
       where: { guildId_userId: { guildId: resolvedGuildId, userId } },
       include: { user: true },
-    })
-    const channel = await this.prisma.channel.findUnique({
-      where: { id: channelId },
     })
 
     let messageData: APIMessage | undefined = undefined
@@ -779,12 +990,12 @@ export class DigitalDiscord {
             deaf: member.deaf,
             mute: member.mute,
             flags: 0,
-            permissions: member.permissions ?? '1099511627775',
+            permissions: member.permissions ?? ALL_PERMISSIONS,
           }
         : undefined,
       token: interactionToken,
       version: 1,
-      app_permissions: '1099511627775',
+      app_permissions: ALL_PERMISSIONS,
       locale: 'en-US',
       guild_locale: 'en-US',
       entitlements: [],
@@ -808,6 +1019,7 @@ export class DigitalDiscord {
     commandId,
     options,
     guildId,
+    attachments = [],
   }: {
     channelId: string
     userId: string
@@ -815,6 +1027,8 @@ export class DigitalDiscord {
     commandId?: string
     options?: DigitalDiscordCommandOption[]
     guildId?: string
+    // The files of attachment options, whose values are these attachment IDs.
+    attachments?: APIAttachment[]
   }): Promise<{ id: string; token: string }> {
     // Resolve the registered command ID by name so guild.commands.fetch()
     // works when the bot looks up the command description at runtime.
@@ -845,6 +1059,21 @@ export class DigitalDiscord {
       return globalCmd?.id ?? generateSnowflake()
     })()
 
+    // Like Discord: user, role, mentionable, channel and attachment options
+    // carry IDs as values and the objects in data.resolved.
+    const values = (types: ApplicationCommandOptionType[]) => commandOptionValues({ options: options ?? [], types })
+    const attachmentIds = new Set(values([ApplicationCommandOptionType.Attachment]))
+    const files = attachments.filter((attachment) => attachmentIds.has(attachment.id))
+    const resolved = {
+      ...(await this.resolveIds({
+        guildId: guildId ?? (await this.channelGuildId(channelId)),
+        users: values([ApplicationCommandOptionType.User, ApplicationCommandOptionType.Mentionable]),
+        roles: values([ApplicationCommandOptionType.Role, ApplicationCommandOptionType.Mentionable]),
+        channels: values([ApplicationCommandOptionType.Channel]),
+      })),
+      ...(files.length > 0 && { attachments: Object.fromEntries(files.map((file) => [file.id, file])) }),
+    }
+
     return this.simulateInteraction({
       type: InteractionType.ApplicationCommand,
       channelId,
@@ -855,8 +1084,37 @@ export class DigitalDiscord {
         name,
         type: 1,
         ...(options && options.length > 0 ? { options } : {}),
+        ...(Object.keys(resolved).length > 0 && { resolved }),
       },
     })
+  }
+
+  private async channelGuildId(channelId: string): Promise<string> {
+    const channel = await this.prisma.channel.findUnique({ where: { id: channelId } })
+    return channel?.guildId ?? this.guildId
+  }
+
+  // Discord's data.resolved for picked IDs. Only objects of the interaction's
+  // guild resolve, like on Discord.
+  private async resolveIds({ guildId, users = [], roles = [], channels = [] }: { guildId: string; users?: string[]; roles?: string[]; channels?: string[] }) {
+    const members = users.length > 0
+      ? await this.prisma.guildMember.findMany({ where: { guildId, userId: { in: users } }, include: { user: true } })
+      : []
+    const roleRows = roles.length > 0 ? await this.prisma.role.findMany({ where: { guildId, id: { in: roles } } }) : []
+    const channelRows = channels.length > 0 ? await this.prisma.channel.findMany({ where: { guildId, id: { in: channels } } }) : []
+    return {
+      ...(members.length > 0 && {
+        users: Object.fromEntries(members.map((member) => [member.userId, userToAPI(member.user)])),
+        members: Object.fromEntries(members.map((member) => {
+          const { user: _user, ...rest } = memberToAPI(member)
+          return [member.userId, { ...rest, permissions: member.permissions ?? ALL_PERMISSIONS }]
+        })),
+      }),
+      ...(roleRows.length > 0 && { roles: Object.fromEntries(roleRows.map((role) => [role.id, roleToAPI(role)])) }),
+      ...(channelRows.length > 0 && {
+        channels: Object.fromEntries(channelRows.map((row) => [row.id, { ...channelToAPI(row), permissions: ALL_PERMISSIONS }])),
+      }),
+    }
   }
 
   // Slash commands the bot registered, ordered by name. Guild commands by
@@ -864,7 +1122,7 @@ export class DigitalDiscord {
   async getRegisteredCommands({
     guildId = this.guildId,
   }: { guildId?: string | null } = {}): Promise<
-    Array<{ id: string; name: string; description: string; options: unknown[] }>
+    Array<{ id: string; name: string; description: string; options: unknown[]; default_member_permissions: string | null }>
   > {
     const commands = await this.prisma.applicationCommand.findMany({
       where: { applicationId: this.botUserId, guildId },
@@ -876,8 +1134,20 @@ export class DigitalDiscord {
         name: command.name,
         description: command.description,
         options: JSON.parse(command.options) as unknown[],
+        default_member_permissions: command.defaultMemberPermissions,
       }
     })
+  }
+
+  // Discord's 3 second window to acknowledge closes: the interaction becomes
+  // unknown (10062) to its callback and webhook routes. Returns false when it
+  // was acknowledged already, which keeps it alive like on Discord.
+  async expireInteraction(interactionId: string): Promise<boolean> {
+    const expired = await this.prisma.interactionResponse.updateMany({
+      where: { interactionId, acknowledged: false },
+      data: { createdAt: new Date(0) },
+    })
+    return expired.count > 0
   }
 
   // Autocomplete for one option of a slash command: `focused` names the
@@ -969,6 +1239,7 @@ export class DigitalDiscord {
     customId,
     values,
     guildId,
+    componentType = ComponentType.StringSelect,
   }: {
     channelId: string
     userId: string
@@ -976,7 +1247,19 @@ export class DigitalDiscord {
     customId: string
     values: string[]
     guildId?: string
+    componentType?: SelectComponentType
   }): Promise<{ id: string; token: string }> {
+    // User, role, mentionable and channel selects carry the picked objects
+    // in data.resolved, like Discord.
+    const picked = (types: ComponentType[]) => (types.includes(componentType) ? values : [])
+    const resolved = componentType === ComponentType.StringSelect
+      ? {}
+      : await this.resolveIds({
+          guildId: guildId ?? (await this.channelGuildId(channelId)),
+          users: picked([ComponentType.UserSelect, ComponentType.MentionableSelect]),
+          roles: picked([ComponentType.RoleSelect, ComponentType.MentionableSelect]),
+          channels: picked([ComponentType.ChannelSelect]),
+        })
     return this.simulateInteraction({
       type: InteractionType.MessageComponent,
       channelId,
@@ -985,8 +1268,9 @@ export class DigitalDiscord {
       messageId,
       data: {
         custom_id: customId,
-        component_type: ComponentType.StringSelect,
+        component_type: componentType,
         values,
+        ...(Object.keys(resolved).length > 0 && { resolved }),
       },
     })
   }
@@ -1343,6 +1627,15 @@ export class ChannelScope {
       lastAuthorId = msg.author.id
       if (msg.type === MessageType.ChannelNameChange) {
         lines.push(`[renamed thread to: ${msg.content}]`)
+        continue
+      }
+      if (msg.type === MessageType.ChannelPinnedMessage) {
+        lines.push('[pinned a message]')
+        continue
+      }
+      // A deferred interaction reply that no edit or follow-up filled in yet.
+      if ((msg.flags ?? 0) & MessageFlags.Loading) {
+        lines.push('[bot is thinking]')
         continue
       }
       const referenceId = msg.message_reference?.message_id
@@ -1759,6 +2052,27 @@ export class ScopedUserActor {
     })
   }
 
+  async react({ messageId, emoji, remove }: { messageId: string; emoji: string; remove?: boolean }) {
+    return this.discord.simulateUserReaction({ channelId: this.channelId, messageId, userId: this.userId, emoji, remove })
+  }
+
+  async pinMessage({ messageId, pinned = true }: { messageId: string; pinned?: boolean }) {
+    return this.discord.simulateUserPin({ channelId: this.channelId, messageId, userId: this.userId, pinned })
+  }
+
+  async startThread({ messageId, name }: { messageId: string; name: string }) {
+    return this.discord.simulateUserThreadFromMessage({ channelId: this.channelId, messageId, userId: this.userId, name })
+  }
+
+  // Join or leave this thread.
+  async joinThread() {
+    return this.discord.simulateThreadMember({ channelId: this.channelId, userId: this.userId, joined: true })
+  }
+
+  async leaveThread() {
+    return this.discord.simulateThreadMember({ channelId: this.channelId, userId: this.userId, joined: false })
+  }
+
   // Rename this thread from the Discord UI (posts a CHANNEL_NAME_CHANGE message).
   async renameThread({ name }: { name: string }) {
     return this.discord.simulateThreadRename({
@@ -1833,11 +2147,13 @@ export class ScopedUserActor {
     customId,
     values,
     guildId,
+    componentType,
   }: {
     messageId: string
     customId: string
     values: string[]
     guildId?: string
+    componentType?: SelectComponentType
   }) {
     return this.discord.simulateSelectMenu({
       channelId: this.channelId,
@@ -1846,6 +2162,7 @@ export class ScopedUserActor {
       customId,
       values,
       guildId,
+      componentType,
     })
   }
 

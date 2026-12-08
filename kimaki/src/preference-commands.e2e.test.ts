@@ -482,10 +482,10 @@ test('agent selection replaces a stale model and uses the agent model for varian
     ok
     -# *main ⋅ Ns ⋅ deterministic-v2#fast*
     -# Switched model to missing/stale-model
-    -# Switched model to Thinker (high)
     Switched to **thinker** agent for this session (was **build**)
     Model: \`deterministic-provider/deterministic-thinker (high)\`
     The agent changes from the next step.
+    -# Switched model to Thinker (high)
     -# Switched agent from Build to Thinker"
   `)
   expect((await sessionModel(thread.id)).model).toEqual({ providerID: 'deterministic-provider', id: 'deterministic-thinker', variant: 'high' })
@@ -507,10 +507,10 @@ test('agent selection replaces a stale model and uses the agent model for varian
     ok
     -# *main ⋅ Ns ⋅ deterministic-v2#fast*
     -# Switched model to missing/stale-model
-    -# Switched model to Thinker (high)
     Switched to **thinker** agent for this session (was **build**)
     Model: \`deterministic-provider/deterministic-thinker (high)\`
     The agent changes from the next step.
+    -# Switched model to Thinker (high)
     -# Switched agent from Build to Thinker
     Switched to **build** agent for this session (was **thinker**)
     The agent changes from the next step.
@@ -533,10 +533,10 @@ test('agent selection replaces a stale model and uses the agent model for varian
     ok
     -# *main ⋅ Ns ⋅ deterministic-v2#fast*
     -# Switched model to missing/stale-model
-    -# Switched model to Thinker (high)
     Switched to **thinker** agent for this session (was **build**)
     Model: \`deterministic-provider/deterministic-thinker (high)\`
     The agent changes from the next step.
+    -# Switched model to Thinker (high)
     -# Switched agent from Build to Thinker
     Switched to **build** agent for this session (was **thinker**)
     The agent changes from the next step.
@@ -546,10 +546,10 @@ test('agent selection replaces a stale model and uses the agent model for varian
     -# Switched agent from Build to Thinker
     ok
     -# *main ⋅ Ns ⋅ deterministic-thinker#low ⋅ thinker*
-    -# Switched model to Thinker (high)
     Using **thinker** agent for this session
     Model: \`deterministic-provider/deterministic-thinker (high)\`
-    The agent changes from the next step."
+    The agent changes from the next step.
+    -# Switched model to Thinker (high)"
   `)
 
   await discord.channel(channelId).user(TEST_USER_ID).runSlashCommand({ name: 'thinker-agent' })

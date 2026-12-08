@@ -67,6 +67,8 @@ model Message {
   webhookId        String?
   applicationId    String?
   messageReference String?
+  // JSON of Discord's interaction_metadata, on a bot's reply to an interaction.
+  interactionMetadata String?
   reactions        Reaction[]
   createdAt        DateTime  @default(now())
 }
@@ -156,5 +158,7 @@ model InteractionResponse {
   messageId        String?
   data             String?
   acknowledged     Boolean  @default(false)
+  // JSON of the interaction_metadata its reply messages carry.
+  metadata         String?
   createdAt        DateTime @default(now())
 }

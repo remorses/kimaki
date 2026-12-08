@@ -220,4 +220,32 @@ describe('guild management routes', () => {
     const fetched = await client.channels.fetch(created.id).catch((error: DiscordAPIError) => error.code)
     expect(fetched).toBe(RESTJSONErrorCodes.UnknownChannel)
   })
+
+  test('roles a user creates, assigns and deletes reach the bot cache', async () => {
+    const guild = await client.guilds.fetch(discord.guildId)
+    const roleCreated = new Promise<Role>((resolve) => client.once('roleCreate', resolve))
+    const role = await discord.createRole({ name: 'Kimaki' })
+    await roleCreated
+    const memberUpdated = new Promise<void>((resolve) => client.once('guildMemberUpdate', () => resolve()))
+    await discord.setMemberRoles({ userId: testUserId, roles: [role.id] })
+    await memberUpdated
+    const assigned = guild.members.cache.get(testUserId)?.roles.cache.map((r) => r.name)
+    const roleDeleted = new Promise<void>((resolve) => client.once('roleDelete', () => resolve()))
+    await discord.deleteRole({ roleId: role.id })
+    await roleDeleted
+    expect({
+      assigned,
+      afterDelete: guild.members.cache.get(testUserId)?.roles.cache.map((r) => r.name),
+    }).toMatchInlineSnapshot(`
+      {
+        "afterDelete": [
+          "@everyone",
+        ],
+        "assigned": [
+          "@everyone",
+          "Kimaki",
+        ],
+      }
+    `)
+  })
 })
