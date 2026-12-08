@@ -19,7 +19,7 @@ import {
   type StringSelectMenuInteraction,
 } from 'discord.js'
 
-import { oc, sessionDirectory, type Bot, type PromptFile } from '../bot.ts'
+import { oc, workingDirectory, type Bot, type PromptFile } from '../bot.ts'
 import { ConfigError, DiscordError } from '../errors.ts'
 import { asSubtext, selectRow, truncate } from '../format-parts.ts'
 import { authorOf, replyError, resolveProjectTarget, resolveTarget, respondChoices, type InteractionRoutes } from '../interaction-context.ts'
@@ -87,7 +87,7 @@ async function newSession(bot: Bot, interaction: ChatInputCommandInteraction) {
       })
     },
     prepareInput: async () => {
-      const directory = target.sessionId ? await sessionDirectory(bot, target.sessionId) : target.projectDirectory
+      const directory = target.sessionId ? await workingDirectory(bot, { sessionId: target.sessionId, projectDirectory: target.projectDirectory }) : target.projectDirectory
       if (directory instanceof Error) return directory
       const files = parseFileList({ value: fileList, directory })
       if (files instanceof Error) return files

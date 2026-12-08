@@ -21,6 +21,7 @@ import {
   rootSession,
   routeText,
   sessionDirectory,
+  workingDirectory,
   textChannel,
   type Author,
   type Bot,
@@ -87,7 +88,7 @@ export async function conversationProject(bot: Bot, conversation: Conversation) 
   if (!row) return new DiscordError({ operation: `find the project of channel ${channelId}` })
   const sessionId = rootSession(bot, conversation.id)
   if (sessionId instanceof Error) return sessionId
-  const directory = await sessionDirectory(bot, sessionId)
+  const directory = await workingDirectory(bot, { sessionId, projectDirectory: row.directory })
   if (directory instanceof Error) return directory
   return { channelId, projectDirectory: row.directory, directory }
 }

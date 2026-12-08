@@ -37,7 +37,7 @@ import {
 } from 'discord.js'
 import * as errore from 'errore'
 
-import { isCoordinatorChannel, oc, projectOf, sessionDirectory, type Bot, type PromptFile } from './bot.ts'
+import { isCoordinatorChannel, oc, projectOf, workingDirectory, type Bot, type PromptFile } from './bot.ts'
 import { asSubtext, button, buttonRow, formatError, NOTIFY_MESSAGE_FLAGS, SILENT_MESSAGE_FLAGS } from './format-parts.ts'
 import type { InteractionRoutes } from './interaction-context.ts'
 import { createLogger } from './logger.ts'
@@ -328,7 +328,7 @@ async function handleMessage(bot: Bot, { message, statusMessage = null }: { mess
     attachments: attachments.filter((attachment) => attachment !== voice),
   })
   if (files instanceof Error) return routeError(files)
-  const directory = sessionId && voice ? await sessionDirectory(bot, sessionId) : project.directory
+  const directory = sessionId && voice ? await workingDirectory(bot, { sessionId, projectDirectory: project.directory }) : project.directory
   if (directory instanceof Error) return routeError(directory)
   const route = voice && status
     ? await voiceRoute(bot, { message, attachment: voice, directory, inSession: Boolean(sessionId), onRetry: (text) => void status.retrying(text) })

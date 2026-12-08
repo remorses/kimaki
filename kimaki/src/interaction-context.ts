@@ -18,7 +18,7 @@ import {
   type StringSelectMenuInteraction,
 } from 'discord.js'
 
-import { isCoordinatorChannel, projectOf, sessionDirectory, type Author, type Bot, type Conversation } from './bot.ts'
+import { isCoordinatorChannel, projectOf, workingDirectory, type Author, type Bot, type Conversation } from './bot.ts'
 import { ConfigError, DiscordError } from './errors.ts'
 import { formatError, SILENT_MESSAGE_FLAGS } from './format-parts.ts'
 import { createLogger } from './logger.ts'
@@ -84,7 +84,7 @@ export async function resolveProjectTarget(bot: Bot, channelId: string | null): 
 export async function resolveTarget(bot: Bot, channelId: string | null): Promise<Error | InteractionTarget> {
   const target = await resolveProjectTarget(bot, channelId)
   if (target instanceof Error) return target
-  const directory = target.sessionId ? await sessionDirectory(bot, target.sessionId) : target.projectDirectory
+  const directory = target.sessionId ? await workingDirectory(bot, { sessionId: target.sessionId, projectDirectory: target.projectDirectory }) : target.projectDirectory
   if (directory instanceof Error) return directory
   return { ...target, directory }
 }

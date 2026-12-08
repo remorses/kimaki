@@ -115,6 +115,34 @@ test('native moves of a busy session update the live footer without aborting its
   expect((await client.session.get({ sessionID: sent.sessionId })).location.directory).toBe(path.join(server.projectDirectory, 'sub'))
 })
 
+test('a session whose worktree was removed outside kimaki moves back to the project on the next message', async () => {
+  const sent = await send(bot, { channelId: twin.channelId, prompt: 'Start in removed worktree', worktree: 'removed-later', name: 'removed-test' })
+  if (sent instanceof Error || !sent.sessionId) throw sent
+  await waitForFooter({ discord: twin.discord, threadId: sent.threadId })
+  const client = await server.client()
+  const directory = (await client.session.get({ sessionID: sent.sessionId })).location.directory
+  const removed = await git({ directory: server.projectDirectory, args: ['worktree', 'remove', '--force', directory] })
+  if (removed instanceof Error) throw removed
+  // OpenCode unloads idle locations (or restarts); only then does the missing folder fail.
+  await client.debug.location.evict({ location: { directory } })
+  await twin.discord.thread(sent.threadId).user(TEST_USER_ID).sendMessage({ content: 'After removal' })
+  await waitForFooter({ discord: twin.discord, threadId: sent.threadId, count: 2 })
+  expect(hide(await twin.discord.thread(sent.threadId).text())).toMatchInlineSnapshot(`
+    "--- from: assistant (TestBot)
+    -# » **CLI:** Start in removed worktree
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    ok
+    -# *removed-later ⋅ opencode/kimaki-removed-later ⋅ Ns ⋅ deterministic-v2*
+    --- from: user (tommy)
+    After removal
+    --- from: assistant (TestBot)
+    -# Working directory changed to PROJECT
+    ok
+    -# *Ns ⋅ deterministic-v2*"
+  `)
+  expect((await client.session.get({ sessionID: sent.sessionId })).location.directory).toBe(server.projectDirectory)
+})
+
 test('new-worktree forks context, and CLI creation and worktree toggle use the same directory policy', async () => {
   const client = await server.client()
   const source = await send(bot, { channelId: twin.channelId, prompt: 'Remember fork context' })

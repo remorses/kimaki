@@ -6,6 +6,7 @@
 // Also the small helpers most writers share: OpenCode calls with errore
 // wrapping, project and thread lookups, the session marker.
 
+import fs from 'node:fs'
 import type { JsonValue, SessionMetadata } from '@opencode/client'
 import { ChannelType, type Client, type TextChannel, type ThreadChannel } from 'discord.js'
 
@@ -17,6 +18,7 @@ import type { EffectsRunner } from './effects.ts'
 import { ConfigError, DbError, DiscordError, OpenCodeError, OpenCodeUnavailableError } from './errors.ts'
 import type { EventLoop } from './event-loop.ts'
 import type { Ingress } from './ingress.ts'
+import { createLogger } from './logger.ts'
 import type { OpenCodeClient, OpencodeConnection } from './opencode-server.ts'
 import type { Route } from './routes.ts'
 import type { Clock } from './scheduler.ts'
@@ -27,6 +29,8 @@ import { threadFollowers } from './session-events.ts'
 import type { ScheduledRun } from './system-prompt.ts'
 import type { TranscriptionBaseUrls } from './voice.ts'
 import type { RealtimeBaseUrls, VoiceCalls } from './voice-call.ts'
+
+const logger = createLogger('BOT')
 
 export type Author = { id: string; username: string }
 
@@ -115,6 +119,20 @@ export async function sessionDirectory(bot: Pick<Bot, 'opencode'>, sessionId: st
   const info = await oc(bot, 'read session directory', (client) => client.session.get({ sessionID: sessionId }))
   if (info instanceof Error) return info
   return info.location.directory
+}
+
+// The cwd a session can run in. A removed worktree leaves the session in a missing
+// folder, where every OpenCode location call fails ("Location not found"): move it
+// back to its project folder. OpenCode moves an idle session out of a missing folder at once.
+export async function workingDirectory(bot: Pick<Bot, 'opencode'>, { sessionId, projectDirectory }: { sessionId: string; projectDirectory: string }) {
+  const directory = await sessionDirectory(bot, sessionId)
+  if (directory instanceof Error || directory === projectDirectory) return directory
+  const exists = await fs.promises.stat(directory).then((stat) => stat.isDirectory(), () => false)
+  if (exists) return directory
+  logger.warn(`session ${sessionId} cwd ${directory} no longer exists, moving it to ${projectDirectory}`)
+  const moved = await oc(bot, 'session.move', (client) => client.session.move({ sessionID: sessionId, directory: projectDirectory }))
+  if (moved instanceof Error) return moved
+  return projectDirectory
 }
 
 // A project channel in coordinator mode: its /toggle-coordinator choice, else the default.
