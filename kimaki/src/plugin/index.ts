@@ -9,27 +9,15 @@ import { autostartBot } from '../autostart.ts'
 import { readBuiltinSkills } from '../builtin-skills.ts'
 import { fileEditTool, recordToolEdits } from '../file-edit-log.ts'
 import { registerReminders, registerWarmup } from './coordinator.ts'
-import { turnContext } from '../system-prompt.ts'
+import { localTimestamp, turnContext } from '../system-prompt.ts'
 
 const exec = promisify(execFile)
 
 const decodeSkill = Schema.decodeUnknownSync(Skill.Info)
 
 const BRANCH_PREFIX = '[current git branch is '
-// Prompt metadata key: ms between the latest assistant message and the prompt.
-const GAP_KEY = 'sinceAssistantMs'
-
-// `3d 4h`, `2h 5m`, `12m 5s`, `40s`: enough to tell a quick follow-up from a return after a break.
-function formatGap(ms: number): string {
-  const seconds = Math.floor(ms / 1_000)
-  const minutes = Math.floor(seconds / 60)
-  const hours = Math.floor(minutes / 60)
-  const days = Math.floor(hours / 24)
-  if (days > 0) return `${days}d ${hours % 24}h`
-  if (hours > 0) return `${hours}h ${minutes % 60}m`
-  if (minutes > 0) return `${minutes}m ${seconds % 60}s`
-  return `${seconds}s`
-}
+// Prompt metadata key: when OpenCode admitted the prompt (epoch ms).
+const SENT_KEY = 'sentAt'
 
 export default Plugin.define({
   id: 'kimaki',
@@ -66,11 +54,10 @@ export default Plugin.define({
         ctx.session.context({ sessionID: event.sessionID }).catch(() => null),
         exec('git', ['branch', '--show-current'], { cwd: ctx.location.directory, timeout: 5000 }).catch(() => null),
       ])
+      // The prompt time is stored on the prompt and rendered by shapeRequest: a value
+      // computed per request would change the cached prefix.
+      event.metadata = { ...event.metadata, [SENT_KEY]: Date.now() }
       if (!history) return
-      // The time since the latest reply is stored on the prompt and rendered by
-      // shapeRequest: a value computed per request would change the cached prefix.
-      const reply = history.findLast((message) => message.type === 'assistant')
-      if (reply?.type === 'assistant') event.metadata = { ...event.metadata, [GAP_KEY]: Math.max(0, Date.now() - (reply.time.completed ?? reply.time.created)) }
       // The git branch is a synthetic message, only when it changed. Text in
       // event.system would change the cached prompt prefix on every branch switch.
       const name = branch?.stdout.trim()
@@ -88,14 +75,13 @@ export default Plugin.define({
       // changes in a session, so the cached prompt prefix stays stable.
       event.system.push({ type: 'text', text: `OpenCode session ID: ${event.sessionID}` })
       if (!(await marker(event.sessionID))) return
-      // The time since the previous reply and the <discord-user> context of each
-      // prompt, built from its metadata, so the stored text stays clean for the TUI
+      // The time and the <discord-user> context of each prompt, built from its metadata, so the stored text stays clean for the TUI
       // and other clients. Same metadata, same text on every request: the cached
       // prompt prefix stays stable.
       for (const message of event.messages) {
         if (message.role !== 'user') continue
-        const gap = message.metadata?.[GAP_KEY]
-        for (const text of [typeof gap === 'number' ? `[${formatGap(gap)} since your last message]` : null, turnContext(message.metadata)]) {
+        const sentAt = message.metadata?.[SENT_KEY]
+        for (const text of [typeof sentAt === 'number' ? `[sent at ${localTimestamp(sentAt)}]` : null, turnContext(message.metadata)]) {
           // TODO: build a new Message once plugins can import OpenCode's Message class;
           // a copy from another module instance may fail its instanceof checks.
           if (text) Array.prototype.push.call(message.content, { type: 'text', text })

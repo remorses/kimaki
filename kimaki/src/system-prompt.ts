@@ -306,7 +306,7 @@ export function baseInstructions({
 
       Every command that takes a session (\`--session\`, \`--thread\`, or a positional ID) accepts a session ID, a Discord thread ID, or a Discord thread URL. Prefer thread IDs: \`kimaki send --thread\` works from every computer, while a session ID only exists on the computer that created it.
 
-      **Cold long sessions:** the provider prompt cache expires a few minutes after a session's last request, so the next prompt writes its whole context to the cache again. When a session has more than 400k tokens of context and was last active more than 10 minutes ago, do not send it a follow-up. Start a new session instead and put the old thread's Discord URL in the prompt, so the new agent reads what it needs with \`kimaki session read <url> --thinking\` or from its transcript. \`kimaki session read\` and \`<session-finished>\` notes show the context size, the last run's duration and when it was last active.
+      **Cold long sessions:** the provider prompt cache expires a few minutes after a session's last request, so the next prompt writes its whole context to the cache again. When a session has more than 400k tokens of context and was last active more than 10 minutes ago, do not send it a follow-up. Start a new session instead and put the old thread's Discord URL in the prompt, so the new agent reads what it needs with \`kimaki session read <url> --thinking\` or from its transcript. \`kimaki session read\` and \`<session-finished>\` notes show the context size (notes also show the model's limit, for example \`162k / 1M tokens\`), the last run's duration and when it ended. Every user message carries its \`[sent at ...]\` time to compare with.
 
       To continue a thread from another computer, find its Discord channel, list its threads, then send with \`--thread\`:
 
@@ -724,6 +724,15 @@ const TurnContextSchema = z.object({
   localFiles: z.array(z.string()).optional(),
 })
 export type TurnContext = z.infer<typeof TurnContextSchema>
+
+// `2026-12-03T18:42+01:00`: a minute in this machine's timezone, so it reads like the user's clock.
+export function localTimestamp(ms: number): string {
+  const date = new Date(ms)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const offset = -date.getTimezoneOffset()
+  const zone = `${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}${zone}`
+}
 
 // The model-only text for a message's metadata.discord. Null for prompts from
 // other clients, and for prompts from before this metadata (their text has the block).

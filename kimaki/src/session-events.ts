@@ -19,6 +19,7 @@ import type { OpenCodeClient, SessionMetadata, V2Event } from '@opencode/client'
 import type { KimakiDb } from './db.ts'
 import { ConfigError, DbError, OpenCodeError } from './errors.ts'
 import { createLogger } from './logger.ts'
+import { localTimestamp } from './system-prompt.ts'
 import type { ThreadEvent } from './thread-reducer.ts'
 
 const logger = createLogger('EVENTS')
@@ -147,12 +148,14 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatTokens(tokens: number): string {
-  return tokens < 1_000 ? String(tokens) : `${Math.round(tokens / 1_000)}k`
+  if (tokens < 1_000) return String(tokens)
+  if (tokens < 1_000_000) return `${Math.round(tokens / 1_000)}k`
+  return `${Number((tokens / 1_000_000).toFixed(1))}M`
 }
 
-export type SessionUsage = { contextTokens: number; runMs: number | null; endedAt: number }
+export type SessionUsage = { contextTokens: number; runMs: number | null; endedAt: number; model: { providerID: string; id: string } | null }
 
-// Context size of the latest step, length of the latest run and when it ended. Oldest-first input.
+// Context size and model of the latest step, length of the latest run and when it ended. Oldest-first input.
 // Agents use it to judge if a follow-up would rewrite a big, expired prompt cache.
 export function sessionUsage(messages: readonly Message[]): SessionUsage | null {
   const lastIndex = messages.findLastIndex((message) => message.type === 'assistant')
@@ -165,13 +168,14 @@ export function sessionUsage(messages: readonly Message[]): SessionUsage | null 
   const before = messages.slice(0, lastIndex)
   const start = before.findLast((message) => message.type === 'user') ?? before.findLast((message) => message.type === 'synthetic')
   const endedAt = last.time.completed ?? last.time.created
-  return { contextTokens, runMs: start ? endedAt - start.time.created : null, endedAt }
+  const model = step?.type === 'assistant' ? { providerID: step.model.providerID, id: step.model.id } : null
+  return { contextTokens, runMs: start ? endedAt - start.time.created : null, endedAt, model }
 }
 
 function usageLine(usage: SessionUsage | null, now: number): string {
   if (!usage) return ''
   const run = usage.runMs === null ? '' : `, last run took ${formatDuration(usage.runMs)}`
-  return `\n\ncontext: ${formatTokens(usage.contextTokens)} tokens${run}, last active ${formatDuration(now - usage.endedAt)} ago (${new Date(usage.endedAt).toISOString()})`
+  return `\n\ncontext: ${formatTokens(usage.contextTokens)} tokens${run}, last active ${formatDuration(now - usage.endedAt)} ago (${localTimestamp(usage.endedAt)})`
 }
 
 // The text of the last assistant message that has text, like OpenCode's
