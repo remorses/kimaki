@@ -1,5 +1,57 @@
 # Changelog
 
+## 1.11.0
+
+1. **Coordinator answers are Discord replies to the message they answer.** In a coordinator channel the answers of many requests interleave: a worker report can arrive after you sent other messages. Now the model starts each answer with a tag on its own line, and Kimaki hides the tag and posts the text as a reply to that message:
+
+   ```
+   <reply-to message-id="1490"/>
+
+   Fixed in #fix-flaky-login: the test now waits for the session cookie.
+   ```
+
+   One text can answer several requests: each tag at the start of a line begins a new reply.
+
+   - Every text without a tag replies to the message that started the turn, also text written after a tool call. A report after a wake has no such message.
+   - A tag inside a code block, or after other text on its line, stays as written.
+   - A long answer split into several Discord messages replies only with its first message.
+   - A tag with an ID that is not a Discord message ID (a `kimaki send` prompt) is removed, and the default reply applies.
+   - A reply with only `IDLE` or nothing after the tag posts nothing.
+
+   The coordinator instructions are also reorganized into numbered sections with more examples. Running coordinators learn the tag at their next prompt.
+
+2. **The coordinator no longer wakes up for answers you already saw.** When a thread you follow finishes, or a run the coordinator did not prompt ends (a message you wrote in a worker thread, another thread of the channel, a routine), the `<session-finished>` note is now silent. It waits in the coordinator's inbox and reaches its history with your next message. These wakes almost always ended in `IDLE`, so each one was a paid generation for nothing.
+
+   | run ends | before | now |
+   | --- | --- | --- |
+   | coordinator prompted it, you do not follow the thread | wakes | wakes |
+   | coordinator prompted it, you follow the thread | wakes | silent note with the answer |
+   | you or a routine prompted it | wakes | silent note |
+   | run failed with an error | wakes | wakes |
+
+3. **Agents see real times and how full a session is**, so they can tell when a follow-up would hit a cold, expensive prompt cache.
+
+   - Every Kimaki user message carries the local time it was sent, instead of the time since the last reply:
+
+     ```
+     [sent at 2026-12-03T18:42+01:00]
+     ```
+
+   - `<session-finished>` notes show the context size against the model's limit and when the run ended:
+
+     ```
+     <session-finished ... context="162k / 1M tokens" duration="2m 5s" ended="2026-12-03T18:42+01:00" ...>
+     ```
+
+   - `kimaki session read` shows the last active time in the local timezone.
+
+   The coordinator starts a new worker instead of continuing one that is idle for more than 10 minutes with over 400k tokens, or close to its context limit. The times live in message text, never in the system prompt, so the prompt cache stays stable.
+
+4. **A deleted project channel is replaced instead of failing** with `Discord fetch channel ... failed`. Kimaki creates a new channel for the same folder in this machine's `Kimaki <machine>` category and moves the channel's model, agent, verbosity, coordinator, worktree and mention settings and its routines to it. This applies to `kimaki session resume <id>`, `kimaki send --project <dir>`, `kimaki send --channel <id>` (also scheduled routine runs), and `kimaki worktree ...` / `kimaki channel ...` without `--channel`. Fixes #268
+
+5. **Sessions whose working directory was deleted work again.** When a worktree was removed by another session or by hand, every message and slash command in that thread failed with `OpenCode integration.list failed: Location not found`. Now Kimaki moves the session back to the channel's project folder on the next message or command and posts `-# Working directory changed to ...`.
+
+6. **`/fork` lists past user messages newest first.** The picker shows the 25 most recent user messages, latest at the top, so recent turns of a long session are always there. The `1.`, `2.` prefixes are gone. Fixes #267
 ## 1.10.0
 
 1. **The coordinator no longer repeats answers you already read.** When it starts a worker with `kimaki send --user`, or sends a follow-up to a thread you started, you follow that thread in your sidebar and read its answer there. The coordinator still gets the answer to check it and plan the next step, marked with a `<shown-to-user>` block. It now stays quiet in the channel, or posts one short line with the thread link when it adds something new. `kimaki send --wait` and `kimaki session wait` print the same block after the answer of a thread you follow.
