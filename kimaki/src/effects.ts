@@ -150,28 +150,37 @@ const GALLERY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.
 
 // Plain `files` let the Discord client group images into a mosaic apart from
 // other files. Components V2 place each file explicitly, so the thread shows
-// them in argument order. With several files each one gets a numbered label,
-// so the user and the agent can point at "file 3".
+// them in argument order. With several files each gallery or file gets a
+// numbered label, so the user and the agent can point at "file 3".
+// Discord's viewer swipes only inside one Media Gallery, so consecutive images
+// and videos share one gallery. A batch has at most 10 files, the gallery limit.
 // https://docs.discord.com/developers/components/reference#media-gallery
 function uploadMessage({ files, first, numbered }: { files: readonly UploadFile[]; first: number; numbered: boolean }) {
   const used = new Set<string>()
-  const components: APIMessageTopLevelComponent[] = []
-  const attachments = files.map((file, index) => {
+  const entries = files.map((file, index) => {
     const number = first + index
     // attachment:// needs a unique name Discord keeps as is.
     const safe = file.name.replace(/[^\w.-]/g, '_') || 'file'
     const name = used.has(safe) ? `${number}-${safe}` : safe
     used.add(name)
-    if (numbered) components.push({ type: ComponentType.TextDisplay, content: `-# ${number}. \`${file.name}\`` })
-    const media = { url: `attachment://${name}` }
-    components.push(
-      GALLERY_EXTENSIONS.has(path.extname(name).toLowerCase())
-        ? { type: ComponentType.MediaGallery, items: [{ media }] }
-        : { type: ComponentType.File, file: media },
-    )
-    return { attachment: file.path, name }
+    return { file, number, name, gallery: GALLERY_EXTENSIONS.has(path.extname(name).toLowerCase()) }
   })
-  return { files: attachments, components, flags: MessageFlags.IsComponentsV2 | SILENT_MESSAGE_FLAGS }
+  const groups: Array<typeof entries> = []
+  for (const entry of entries) {
+    const last = groups.at(-1)
+    if (entry.gallery && last?.[0]!.gallery) last.push(entry)
+    else groups.push([entry])
+  }
+  const components = groups.flatMap((group): APIMessageTopLevelComponent[] => {
+    const media = group.map((entry) => ({ url: `attachment://${entry.name}` }))
+    const body: APIMessageTopLevelComponent = group[0]!.gallery
+      ? { type: ComponentType.MediaGallery, items: media.map((item) => ({ media: item })) }
+      : { type: ComponentType.File, file: media[0]! }
+    if (!numbered) return [body]
+    const label = group.map((entry) => `${entry.number}. \`${entry.file.name}\``).join(' · ')
+    return [{ type: ComponentType.TextDisplay, content: `-# ${label}` }, body]
+  })
+  return { files: entries.map((entry) => ({ attachment: entry.file.path, name: entry.name })), components, flags: MessageFlags.IsComponentsV2 | SILENT_MESSAGE_FLAGS }
 }
 
 // Components V2 messages come back with an empty `attachments` list: Discord

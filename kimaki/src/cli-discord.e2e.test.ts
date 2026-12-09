@@ -71,9 +71,8 @@ test('independent Discord CLI lists threads and users, uploads a file, and reads
     [attachment: report.txt]
     -# 3. \`voice.mp3\`
     [attachment: voice.mp3]
-    -# 4. \`my shot.png\`
+    -# 4. \`my shot.png\` · 5. \`b.png\`
     [media: data:application/octet-stream;base64,cG5n]
-    -# 5. \`b.png\`
     [media: data:application/octet-stream;base64,cG5n]
     [attachment: my_shot.png]
     [attachment: b.png]"
