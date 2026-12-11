@@ -143,6 +143,39 @@ test('a session whose worktree was removed outside kimaki moves back to the proj
   expect((await client.session.get({ sessionID: sent.sessionId })).location.directory).toBe(server.projectDirectory)
 })
 
+test('a thread whose session is gone from OpenCode continues in a new session with the old transcript', async () => {
+  const sent = await send(bot, { channelId: twin.channelId, prompt: 'Start before data reset', name: 'gone-test' })
+  if (sent instanceof Error || !sent.sessionId) throw sent
+  await waitForFooter({ discord: twin.discord, threadId: sent.threadId })
+  const transcript = path.join(dataDir, 'transcripts', `${sent.sessionId}.md`)
+  await expect.poll(() => fs.existsSync(transcript)).toBe(true)
+  // A restart with an OpenCode database that lost the session (a container without a volume).
+  await bot.stop()
+  const client = await server.client()
+  await client.session.remove({ sessionID: sent.sessionId })
+  bot = await startTestBot({ dataDir, twin, server })
+  await twin.discord.thread(sent.threadId).user(TEST_USER_ID).sendMessage({ content: 'After data reset' })
+  await waitForFooter({ discord: twin.discord, threadId: sent.threadId, count: 2 })
+  expect(hide(await twin.discord.thread(sent.threadId).text()).replaceAll(sent.sessionId, 'ses_OLD')).toMatchInlineSnapshot(`
+    "--- from: assistant (TestBot)
+    -# » **CLI:** Start before data reset
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    ok
+    -# *Ns ⋅ deterministic-v2*
+    --- from: user (tommy)
+    After data reset
+    --- from: assistant (TestBot)
+    -# Session ses_OLD no longer exists in OpenCode. Continuing in a new session.
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    ok
+    -# *Ns ⋅ deterministic-v2*"
+  `)
+  const replaced = bot.store.getState().roots[sent.threadId]
+  expect(replaced).not.toBe(sent.sessionId)
+  const request = server.model.requests.findLast((item) => item.latestUserText.includes('After data reset'))
+  expect(request?.raw).toContain(`Its transcript is ${transcript}`)
+})
+
 test('new-worktree forks context, and CLI creation and worktree toggle use the same directory policy', async () => {
   const client = await server.client()
   const source = await send(bot, { channelId: twin.channelId, prompt: 'Remember fork context' })

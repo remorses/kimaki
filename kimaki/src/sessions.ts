@@ -2,6 +2,7 @@
 // and binds sessions to them (spec 27.2). New sessions, /resume, /fork,
 // /fork-subagent, btw forks, the session marker and the instructions entry.
 
+import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -40,6 +41,7 @@ import { formatEcho, formatEchoReply } from './queue.ts'
 import type { Route } from './routes.ts'
 import * as schema from './schema.ts'
 import { disabledSkillRules } from './builtin-skills.ts'
+import { transcriptsDir } from './session-events.ts'
 import { baseInstructions, INSTRUCTION_KEY, type ScheduledRun } from './system-prompt.ts'
 import { createWorktree, isLinkedWorktree, resolveWorkingDirectory } from './worktrees.ts'
 
@@ -91,6 +93,74 @@ export async function conversationProject(bot: Bot, conversation: Conversation) 
   const directory = await workingDirectory(bot, { sessionId, projectDirectory: row.directory })
   if (directory instanceof Error) return directory
   return { channelId, projectDirectory: row.directory, directory }
+}
+
+// OpenCode no longer has the session: its data was reset (a container without a
+// persistent volume) or the session was deleted. Every call for it fails.
+export function isSessionGone(error: Error): boolean {
+  return error instanceof OpenCodeError && error.cause instanceof Error && error.cause.name === 'SessionNotFoundError'
+}
+
+// The conversation of a gone session continues in a new session bound in its place.
+// The new session gets the old transcript path, so it can read the earlier messages.
+export async function replaceGoneSession(
+  bot: Bot,
+  { conversation, sessionId, route, author }: { conversation: Conversation; sessionId: string; route: Route; author: Author },
+): Promise<Error | string> {
+  const channelId = projectChannelOf(conversation)
+  if (!channelId) return new DiscordError({ operation: `find the channel of conversation ${conversation.id}` })
+  const defaults = await bot.db.query.channel_directories
+    .findFirst({ where: { channel_id: channelId }, with: { channel_model: true, channel_agent: true } })
+    .catch((cause) => new DbError({ operation: 'read channel defaults', cause }))
+  if (defaults instanceof Error) return defaults
+  if (!defaults) return new ConfigError({ reason: 'This channel is not configured with a project directory' })
+  const channel = await textChannel(bot, channelId)
+  if (channel instanceof Error) return channel
+  const directory = defaults.directory
+  const plugin = await bot.features.waitForPlugin(directory)
+  if (plugin instanceof Error) return plugin
+  const coordinator = conversation.id === channelId
+  // The coordinator keeps its agent and model: a worker's `kimaki send --agent` names the worker's agent.
+  const selection = coordinator && route.kind === 'steer' ? { kind: 'steer' as const, text: route.text } : route
+  const chosen = await agentAndModel(bot, { defaults, route: selection, directory })
+  if (chosen instanceof Error) return chosen
+  const session = await oc(bot, 'session.create', (client) =>
+    client.session.create({
+      title: coordinator ? `coordinator: ${channel.name}` : conversation.name,
+      location: { directory },
+      ...(chosen.model && { model: chosen.model }),
+      ...(chosen.agent && { agent: chosen.agent }),
+      permissions: [NO_QUESTION_TOOL, ...disabledSkillRules(bot.disabledSkills)],
+      metadata: { kimaki: { threadId: conversation.id, channelId, source: 'discord', ...(bot.warmupTimers && { warmup: bot.warmupTimers }), ...cliContext(bot) } },
+    }),
+  )
+  if (session instanceof Error) return session
+  bot.analytics.track('session_created', { has_worktree: false, source: 'discord' })
+  const instructions = await putInstructions(bot, { sessionId: session.id, conversation, channel, directory, userId: author.id })
+  if (instructions instanceof Error) return instructions
+  const transcript = path.join(transcriptsDir({ dataDir: bot.dataDir }), `${sessionId}.md`)
+  if (fs.existsSync(transcript)) {
+    const text = [
+      `<previous-session id="${sessionId}">`,
+      `This conversation had an earlier OpenCode session that no longer exists. Its transcript is ${transcript}. Read it when the user refers to earlier messages or work.`,
+      '</previous-session>',
+    ].join('\n')
+    const noted = await oc(bot, 'session.synthetic', (client) =>
+      client.session.synthetic({ sessionID: session.id, text, description: 'previous session transcript', metadata: { source: 'kimaki-previous-session', sessionID: sessionId }, resume: false }),
+    )
+    if (noted instanceof Error) return noted
+  }
+  const rebound = await bot.db
+    .update(schema.thread_sessions)
+    .set({ session_id: session.id })
+    .where(orm.eq(schema.thread_sessions.thread_id, conversation.id))
+    .catch((cause) => new DbError({ operation: 'update thread_sessions', cause }))
+  if (rebound instanceof Error) return rebound
+  bot.eventLoop.unbind(conversation.id)
+  await bot.eventLoop.bind({ threadId: conversation.id, sessionId: session.id, channelId, directory, isNew: true })
+  bot.effects.run(conversation.id, [{ type: 'send', text: asSubtext(`Session ${sessionId} no longer exists in OpenCode. Continuing in a new session.`) }])
+  logger.warn(`session ${sessionId} of conversation ${conversation.id} is gone from OpenCode, replaced by ${session.id}`)
+  return session.id
 }
 
 // /cwd and `kimaki session cwd`: show the cwd, or move the session to a

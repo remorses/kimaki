@@ -44,7 +44,7 @@ import { discordMessageId, formatEcho, queuedItems } from './queue.ts'
 import { noAnswerError, parseRemoteResult, remoteEnvelope, promptFilePath, REMOTE_TIMEOUT_MS, type RemoteResult } from './remote-send.ts'
 import { parseTextMessage, type Route } from './routes.ts'
 import { allMessages } from './session-events.ts'
-import { addFollowers, ensureSessionMarker, forkBtw, liveProject, startSession, switchAgent, conversationProject } from './sessions.ts'
+import { addFollowers, ensureSessionMarker, forkBtw, isSessionGone, liveProject, replaceGoneSession, startSession, switchAgent, conversationProject } from './sessions.ts'
 import { cancelSleep } from './sleeps.ts'
 import type { ScheduledRun } from './system-prompt.ts'
 import { attachmentsBlock, stripTurnContext, type PromptAttachment, type TurnContext } from './system-prompt.ts'
@@ -435,11 +435,15 @@ export async function dispatch(
   if (route.kind !== 'btw' && route.kind !== 'new-session') {
     logPrompt({ route, author, target: `${conversation.isThread() ? 'thread' : 'coordinator'} ${conversation.id}`, files })
   }
-  const sessionId = rootSession(bot, conversation.id)
-  if (sessionId instanceof Error) return sessionId
+  const bound = rootSession(bot, conversation.id)
+  if (bound instanceof Error) return bound
   // New input supersedes a pending `kimaki sleep` of this session.
-  await cancelSleep(bot, sessionId)
-  const project = await conversationProject(bot, conversation)
+  await cancelSleep(bot, bound)
+  const found = await conversationProject(bot, conversation)
+  const replaced = found instanceof Error && isSessionGone(found) ? await replaceGoneSession(bot, { conversation, sessionId: bound, route, author }) : null
+  if (replaced instanceof Error) return replaced
+  const sessionId = replaced ?? bound
+  const project = replaced ? await conversationProject(bot, conversation) : found
   if (project instanceof Error) return project
   const marked = await ensureSessionMarker(bot, {
     sessionId,
