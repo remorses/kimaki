@@ -35,6 +35,7 @@ Behave closer to real Discord in interactions, messages and threads, and add hel
 - `GUILD_CREATE` lists threads in `threads`, only the active ones, and no longer in `channels`.
 - Channels send `topic: null` and `parent_id: null` instead of leaving them out.
 - `thread.join()` and `thread.leave()` (`/thread-members/@me`) work, and the member count is counted again on each change.
+- `GET /channels/:id/thread-members/:user_id` returns one thread member, or `404` with `10007 Unknown Member`.
 - `GET /channels/:id/threads/archived/public|private`.
 - `simulateChannelDelete()` also deletes the threads of the channel, and channels of a deleted category stay without a category.
 

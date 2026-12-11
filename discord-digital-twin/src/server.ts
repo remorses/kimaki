@@ -1342,6 +1342,18 @@ export function createServer({
         return new Response(null, { status: 204 })
       },
     })
+    // A member of the thread, else 404 like Discord. Not gated by the GUILD_MEMBERS intent, unlike the list.
+    .route({
+      method: 'GET',
+      path: '/channels/:channel_id/thread-members/:user_id',
+      async handler({ params }): Promise<Response> {
+        const channel = await prisma.channel.findUnique({ where: { id: params.channel_id } })
+        if (!channel) throw unknownChannel()
+        const member = await prisma.threadMember.findUnique({ where: { channelId_userId: { channelId: channel.id, userId: resolveMe(params.user_id) } } })
+        if (!member) throw discordError({ status: 404, code: 10007, message: 'Unknown Member' })
+        return Response.json(threadMemberToAPI(member))
+      },
+    })
     .route({
       method: 'DELETE',
       path: '/channels/:channel_id/thread-members/:user_id',

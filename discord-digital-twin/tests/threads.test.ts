@@ -3,7 +3,7 @@
 // archive them, and manage thread members through the DigitalDiscord server.
 
 import { describe, test, expect, beforeAll, afterAll } from 'vitest'
-import { Client, GatewayIntentBits, ChannelType, MessageType } from 'discord.js'
+import { Client, DiscordAPIError, GatewayIntentBits, ChannelType, MessageType } from 'discord.js'
 import type { Message, TextChannel, ThreadChannel } from 'discord.js'
 import { DigitalDiscord } from '../src/index.js'
 
@@ -154,6 +154,18 @@ describe('threads and channels', () => {
     expect(members).toHaveLength(2)
     expect(members.some((m) => m.userId === testUserId)).toBe(true)
     expect(members.some((m) => m.userId === discord.botUserId)).toBe(true)
+  })
+
+  test('fetch and remove one thread member', async () => {
+    const thread = client.channels.cache.get(createdThreadId) as ThreadChannel
+    const member = await thread.members.fetch({ member: testUserId, force: true })
+    expect(member.id).toBe(testUserId)
+
+    await thread.members.remove(testUserId)
+    expect(await discord.thread(createdThreadId).getMemberIds()).toEqual([discord.botUserId])
+    const missing = await thread.members.fetch({ member: testUserId, force: true }).catch((error: DiscordAPIError) => error)
+    expect(missing instanceof DiscordAPIError && [missing.status, missing.code]).toEqual([404, 10007])
+    await thread.members.add(testUserId)
   })
 
   test('user renames thread: THREAD_UPDATE and a CHANNEL_NAME_CHANGE message', async () => {
