@@ -4,8 +4,10 @@ repo: remorses/kimaki
 description: >
   Best practices for creating a SKILL.md file. Covers file structure,
   frontmatter, writing style, and where to place skills in a repository.
-  Use when the user wants to create a new skill, update an existing
-  skill, write a SKILL.md, or asks how skills work.
+  Never reference local machine paths or URLs (/Users/..., ~/..., file://,
+  localhost) in a skill; link repo files with GitHub URLs and import code by
+  npm package name. Use when the user wants to create a new skill, update an
+  existing skill, write a SKILL.md, or asks how skills work.
 ---
 
 # Creating a SKILL.md
@@ -224,6 +226,7 @@ There is no rigid template. Structure the content in whatever way communicates t
 - **Call out common mistakes.** If there is a gotcha the agent will likely hit, warn about it explicitly.
 - **Do not add HTML comments.** Skills are instructions, not generated files. Avoid comments like `<!-- Skill instructions for agents using ... -->`.
 - **Link repo files with full URLs.** A skill is loaded outside its repo (synced to `~/.config`, installed with `npx skills`, served from a website), so `docs/foo.md` or `src/bar.ts` points at nothing. If the project has a deployed docs site, link the page there; Holocron sites serve raw markdown when you add `.md` to a page URL (`https://example.com/docs/foo.md`). Otherwise use the raw GitHub URL: `https://raw.githubusercontent.com/owner/repo/main/docs/foo.md`. Relative paths are only for files shipped inside the skill folder itself.
+- **Never reference local machine paths or URLs.** No `/Users/<name>/...`, `~/Documents/...`, `file://` or `localhost` links to project files. They only exist on the author's machine. Use the GitHub URL (`https://github.com/owner/repo/blob/main/src/foo.ts`, or the raw URL for `curl`). Import code by npm package name (`import { X } from '@scope/pkg'`), never from an absolute source path. A `localhost` URL is fine only as a command the agent runs against its own dev server.
 
 ## What makes a good skill
 
@@ -345,3 +348,4 @@ Before saving a new skill:
 5. Is there an explicit **"never truncate"** rule next to any docs command?
 6. Are there **concrete code examples** for the main workflows?
 7. Did you capture the **gotchas** — the things that took trial and error to figure out?
+8. Are there **no local paths or URLs** (`/Users/...`, `~/...`, `file://`, `localhost`)? Repo files must be GitHub URLs, code imports must use the npm package name.
