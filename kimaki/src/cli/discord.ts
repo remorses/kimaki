@@ -10,7 +10,7 @@ import { wrapJsonSchema, type Goke } from 'goke'
 import dedent from 'string-dedent'
 
 import { callBot } from '../lock-server.ts'
-import { action, DATA_DIR_HELP, dataDirOrDefault, discordApi, fail, isThread, printRows, SESSION_HELP, targetOrEnv } from './shared.ts'
+import { action, DATA_DIR_HELP, dataDirOrDefault, discordApi, fail, isThread, parseTarget, printRows, SESSION_HELP, targetOrEnv } from './shared.ts'
 
 // From an agent shell the bot waits for this shell's tool line, so the UI posts after it.
 function agentShell() {
@@ -60,7 +60,7 @@ export function registerAgentUiCommands(cli: Goke) {
     })
 }
 
-// thread list, user list, upload-to-discord
+// thread list, thread remove-user, user list, upload-to-discord
 export function registerDiscordCommands(cli: Goke) {
   cli.command('thread list', 'List active and optionally archived threads in a channel')
     .option('--data-dir <path>', DATA_DIR_HELP)
@@ -89,6 +89,16 @@ export function registerDiscordCommands(cli: Goke) {
         } while (before)
       }
       printRows({ json: options.json, rows: threads, line: (thread) => `${thread.id} ${thread.name}` })
+    })
+
+  cli.command('thread remove-user <thread>', 'Remove a user from a thread (thread ID, URL or session ID). Its answers then reach them only through the coordinator')
+    .option('--data-dir <path>', DATA_DIR_HELP)
+    .option('-u, --user <id>', 'Discord user ID or mention to remove')
+    .action(async (thread, options) => {
+      if (!options.user) fail(new Error('Pass --user <id>'))
+      const target = parseTarget(thread)
+      if (target instanceof Error) fail(target)
+      await action({ route: 'thread.remove-user', dataDir: options.dataDir, input: { ...target, userId: options.user } })
     })
 
   cli.command('user list', 'Find Discord users for mentions')

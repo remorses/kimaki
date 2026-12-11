@@ -366,6 +366,10 @@ test('CLI help documents the supported P7 commands', async () => {
         --archived                      Include archived threads
         --json                          Output as JSON
 
+      thread remove-user <thread>       Remove a user from a thread (thread ID, URL or session ID). Its answers then reach them only through the coordinator
+        --data-dir <path>               Data directory (default: ~/.kimaki)
+        -u, --user <id>                 Discord user ID or mention to remove
+
       user list                         Find Discord users for mentions
         --data-dir <path>               Data directory (default: ~/.kimaki)
         -g, --guild <id>                Guild to search

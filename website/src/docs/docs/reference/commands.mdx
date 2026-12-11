@@ -227,6 +227,7 @@ kimaki send --channel <channel-id> --prompt 'daily report' --send-at '0 9 * * 1-
 | Command                        | Description                                              | Options                                   |
 | ------------------------------ | -------------------------------------------------------- | ----------------------------------------- |
 | `thread list`                  | List active and optionally archived threads in a channel | `-c, --channel`, `--archived`, `--json`   |
+| `thread remove-user <thread>`  | Remove a user from a thread; the coordinator then reports its answers to them | `-u, --user`                 |
 | `user list`                    | Find Discord users for mentions                          | `-g, --guild`, `-q, --query`, `--json`    |
 | `upload-to-discord <...files>` | Attach local files to a session thread or the voice call chat | `-s, --session`, `-c, --channel`     |
 

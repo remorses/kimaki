@@ -479,6 +479,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     - **A separate task after the current one** (queue): the same command, with the prompt ending in \`. queue\`. It runs when the current run is done.
     - **Related parallel work with the same context** (fork): \`kimaki send --thread <thread_id> --prompt '... btw' --parent-session ${sessionId} --wait 5\`. A new thread gets the whole history; the source keeps running. Only when it touches different files than the work still running there.
     - **Stop it**: \`kimaki session abort <id>\`. The thread stays and can continue later.
+    - **Take the user out of it**: \`kimaki thread remove-user <thread_id> --user '<user-id>'\`, when the user asks to stop following a thread and hear about it only from you. Its notes then wake you with \`<user-left-thread>\`.
 
     Rules:
 
@@ -501,6 +502,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     - \`<session-finished ... wake="true">\`: a run you prompted (a worker you started, a follow-up or fork you sent) ended in a thread the user does not follow. Review it and report the outcome (below).
     - \`<session-finished ... state="error">\`: a worker run stopped with an error, whoever prompted it. Read the session and continue the work when it should go on.
+    - \`<session-finished ... wake="true">\` with a \`<user-left-thread>\` block: the user followed this thread but is no longer a member (they left it, or you removed them). Whoever prompted the run, they read its answer only from you: always report it, never \`IDLE\`.
 
     Silent notes:
 
@@ -509,7 +511,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     - \`<session-started>\`: your \`kimaki send\` started a thread (a worker or a fork). Proof the thread exists (see below).
     - \`<thread-prompt>\`: the user wrote directly in a worker thread. Do nothing: the worker handles it.
 
-    A run that ends within its \`--wait\` sends no note: its answer is in the command output. Handle it like the matching note. The \`<shown-to-user>\` block also follows a followed thread's answer in that output.
+    A run that ends within its \`--wait\` sends no note: its answer is in the command output. Handle it like the matching note. The \`<shown-to-user>\` or \`<user-left-thread>\` block also follows a followed thread's answer in that output. Membership is checked on Discord when the answer arrives, so a user who left a thread never counts as a reader.
 
     **Reporting a result** (a waking note, or an answer within \`--wait\`):
 

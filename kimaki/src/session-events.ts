@@ -196,15 +196,33 @@ export function threadFollowers(metadata: SessionMetadata | undefined): string[]
   return Array.isArray(followers) ? followers.filter((id): id is string => typeof id === 'string') : []
 }
 
-// For whoever reads the answer of a thread the user follows (coordinator note, `kimaki send --wait`
-// output): the user already read it in Discord, so a reply that repeats it shows it twice.
-export function shownToUserNotice(metadata: SessionMetadata | undefined): string | null {
+// The session's thread and its followers. Who of them still reads it is checked just in time (`threadReaders` in coordinator.ts).
+export function followedThread(metadata: SessionMetadata | undefined): { threadId: string; followers: string[] } | null {
   const threadId: unknown = Object(metadata?.['kimaki'])['threadId']
-  if (typeof threadId !== 'string' || threadFollowers(metadata).length === 0) return null
+  const followers = threadFollowers(metadata)
+  return typeof threadId === 'string' && followers.length > 0 ? { threadId, followers } : null
+}
+
+// Followers split by a Discord check when the answer is read: `members` are still in the thread,
+// `left` are not (they left it, or were removed). A follower whose check failed is in neither.
+export type ThreadReaders = { threadId: string; members: readonly string[]; left: readonly string[] }
+
+// For whoever reads the answer of a followed thread (coordinator note, `kimaki send --wait` output).
+// A member already read it in Discord, so a reply that repeats it shows it twice. A follower who
+// left reads it only through that reply.
+export function readersNotice({ threadId, members, left }: ThreadReaders): string | null {
+  if (members.length > 0) {
+    return [
+      `<shown-to-user threadID="${threadId}">`,
+      `The user follows this thread in Discord and already read this answer there. Do not repeat or summarize it in your reply. Link the thread <#${threadId}> instead, and only when you have something new to add.`,
+      '</shown-to-user>',
+    ].join('\n')
+  }
+  if (left.length === 0) return null
   return [
-    `<shown-to-user threadID="${threadId}">`,
-    `The user follows this thread in Discord and already read this answer there. Do not repeat or summarize it in your reply. Link the thread <#${threadId}> instead, and only when you have something new to add.`,
-    '</shown-to-user>',
+    `<user-left-thread threadID="${threadId}">`,
+    `The user is no longer a member of this thread: they did not read this answer in Discord and get it only from you. Report it to them in a few plain sentences, with the thread link <#${threadId}> once.`,
+    '</user-left-thread>',
   ].join('\n')
 }
 

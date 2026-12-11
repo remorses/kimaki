@@ -16,6 +16,7 @@ import { z } from 'zod'
 import { parseButton } from './agent-ui.ts'
 import { fetchConversation, isCoordinatorChannel, oc, parseModel, projectOf, type Bot } from './bot.ts'
 import { credential, loginCli } from './commands/login-commands.ts'
+import { threadReaders } from './coordinator.ts'
 import { setChannelAgent, setChannelModel, setGlobalModel, setVerbosity } from './commands/preference-commands.ts'
 import { channelWorktrees, manageWorktree, newWorktree, setAutoWorktrees } from './commands/worktree-commands.ts'
 import { ConfigError, DbError, DiscordError, FilesystemError, OpenCodeUnavailableError } from './errors.ts'
@@ -606,6 +607,26 @@ export const lockRoutes = {
       const archived = await thread.setArchived(true).catch((cause) => new DiscordError({ operation: 'archive thread', cause }))
       if (archived instanceof Error) return archived
       return { archived: true }
+    },
+  }),
+  // Followers of a thread still in it (`kimaki session wait` output, coordinator.ts).
+  'thread.readers': route({
+    input: z.object({ threadId: text('threadId'), followers: z.array(text('followers'), { error: 'followers must be an array' }) }),
+    run: async (bot, input) => threadReaders(bot, input),
+  }),
+  // `kimaki thread remove-user`: the user leaves the thread's sidebar, and its answers reach them
+  // through the coordinator (`threadReaders` sees they left).
+  'thread.remove-user': route({
+    input: sessionInput({ userId: text('userId').transform((id) => id.replace(/[<@!>]/g, '')) }),
+    run: async (bot, { userId, ...input }) => {
+      const threadId = input.threadId ?? (input.sessionId ? bot.store.getState().sessionThreads[input.sessionId] : undefined)
+      if (!threadId) return new ConfigError({ reason: 'No local session. Pass a thread ID, thread URL or session ID.' })
+      const thread = await fetchConversation(bot, threadId)
+      if (thread instanceof Error) return thread
+      if (!thread.isThread()) return new ConfigError({ reason: 'Only threads have members to remove' })
+      const removed = await thread.members.remove(userId).catch((cause) => new DiscordError({ operation: `remove ${userId} from thread ${threadId}`, cause }))
+      if (removed instanceof Error) return removed
+      return { threadId, userId, removed: true }
     },
   }),
   'session.abort': route({

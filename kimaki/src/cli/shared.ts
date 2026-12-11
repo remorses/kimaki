@@ -7,7 +7,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import type { OpenCodeClient } from '@opencode/client'
+import type { OpenCodeClient, SessionMetadata } from '@opencode/client'
 import { ChannelType } from 'discord-api-types/v10'
 
 import { BotNotRunningError, DbError } from '../errors.ts'
@@ -15,7 +15,7 @@ import { canonicalPath } from '../file-edit-log.ts'
 import type { LockRouteInput, LockRouteName } from '../lock-routes.ts'
 import { callBot } from '../lock-server.ts'
 import { resolveOpencode } from '../opencode-server.ts'
-import { readSessionMarkdown, resolveSession, shownToUserNotice, waitForSessions, type WaitStatus } from '../session-events.ts'
+import { followedThread, readersNotice, readSessionMarkdown, resolveSession, waitForSessions, type WaitStatus } from '../session-events.ts'
 
 export const DATA_DIR_HELP = 'Data directory (default: ~/.kimaki)'
 export const SESSION_HELP = 'Session ID, Discord thread ID or thread URL (default: OPENCODE_SESSION_ID)'
@@ -130,10 +130,23 @@ export async function waitAndPrintSessions({ client, sessionIds, dataDir, signal
     if (markdown instanceof Error) fail(markdown)
     // A failed lookup only loses the notice, not the answer.
     const info = await client.session.get({ sessionID: sessionId }).catch(() => null)
-    const shown = shownToUserNotice(info?.metadata)
-    process.stdout.write(`${header}\n\n${markdown}\n\n${shown ? `${shown}\n\n` : ''}`)
+    const notice = await readersNoticeOf({ dataDir, metadata: info?.metadata })
+    process.stdout.write(`${header}\n\n${markdown}\n\n${notice ? `${notice}\n\n` : ''}`)
   }
   return [...statuses.values()].every((status) => status !== 'running')
+}
+
+// Whether the thread's followers still read it, asked from Discord through the bot when the answer
+// is printed. No bot or a failed check: no notice, so the reader may repeat the answer but never drops it.
+async function readersNoticeOf({ dataDir, metadata }: { dataDir: string | undefined; metadata: SessionMetadata | undefined }): Promise<string | null> {
+  const followed = followedThread(metadata)
+  if (!followed) return null
+  const readers = await callBot({ dataDir: dataDirOrDefault(dataDir), route: 'thread.readers', input: followed })
+  if (readers instanceof Error) {
+    if (!(readers instanceof BotNotRunningError)) process.stderr.write(`cannot check who reads thread ${followed.threadId}: ${readers.message}\n`)
+    return null
+  }
+  return readersNotice(readers.data)
 }
 
 // Discord REST with the bot token: KIMAKI_BOT_TOKEN (no kimaki.db needed, e.g. CI), else saved credentials.
