@@ -12,11 +12,10 @@ RUN apt-get update && apt-get install -y git curl unzip python3 make g++ && rm -
 RUN curl -fsSL https://bun.sh/install | bash
 ENV PATH="/root/.bun/bin:$PATH"
 
-# Install kimaki globally from npm.
-# IMPORTANT: always use the latest published version here.
-# Check with: npm view kimaki version
-# Bump this after publishing a new kimaki version, then fly deploy.
-RUN npm install -g kimaki@1.2.0
+# kimaki from the local checkout: deploy.ts builds and packs ../kimaki into kimaki.tgz.
+# Deploy with `node deploy.ts`, not `fly deploy`, or this COPY fails.
+COPY kimaki.tgz /tmp/kimaki.tgz
+RUN npm install -g /tmp/kimaki.tgz && rm /tmp/kimaki.tgz
 
 # OpenCode V2. Kimaki does not bundle it and starts the OpenCode service itself.
 # Pin the version so the build does not depend on the latest-version API.
@@ -35,12 +34,21 @@ RUN mkdir -p /data/projects
 
 ENV OPENCODE_ENABLE_EXA=1
 
+# OpenCode keeps sessions in $XDG_DATA_HOME/opencode/opencode.db. The root filesystem
+# is replaced on every deploy, so keep OpenCode data and state on the volume:
+# otherwise every deploy deletes the sessions that threads in /data/kimaki.db point to.
+ENV XDG_DATA_HOME=/data/share
+ENV XDG_STATE_HOME=/data/state
+
 WORKDIR /data
 
 # OpenCode V2 config. The demo has no human to approve permission prompts,
 # so every action is allowed.
+# The model is paid: the OPENCODE_API_KEY Fly secret is a key of the kimaki-demo
+# service account in OpenCode Console, capped by a $2/month budget policy (Controls).
+# Free Zen models fail with FreeUsageLimitError from Fly.
 RUN mkdir -p /root/.config/opencode && \
-    printf '{\n  "model": "opencode/big-pickle",\n  "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]\n}\n' > /root/.config/opencode/opencode.json
+    printf '{\n  "model": "opencode/deepseek-v4.1-flash",\n  "permissions": [{ "action": "*", "resource": "*", "effect": "allow" }]\n}\n' > /root/.config/opencode/opencode.json
 
 # --gateway: use the shared Kimaki bot via gateway-proxy (no bot token needed)
 # --data-dir /data: store sqlite DB and config on the persistent volume

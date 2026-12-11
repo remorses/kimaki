@@ -1,6 +1,8 @@
 # kimaki-demo
 
-Fly.io deployment for a public "try Kimaki" Discord server. Runs kimaki in **gateway mode** so no bot token or API keys are needed. Anyone who joins the Discord server can message the bot and get AI responses using free models.
+Fly.io deployment for a public "try Kimaki" Discord server. Runs kimaki in **gateway mode** so no bot token is needed. Anyone who joins the Discord server can message the bot and get AI responses from `opencode/deepseek-v4.1-flash`.
+
+The model is paid through the `OPENCODE_API_KEY` Fly secret: a key of the `kimaki-demo` service account in OpenCode Console, capped by a **$2/month** budget policy (Console › Controls). Demo users can read the key from the VM shell, so the cap is the only protection. When the budget is spent, requests fail with HTTP 429 until the 1st of the next month (UTC).
 
 ## How it works
 
@@ -26,7 +28,7 @@ The Fly machine runs `kimaki --gateway`, which connects to the shared Kimaki bot
 ┌──────────────────────────┐       ┌──────────────────────┐
 │  gateway-proxy            │  ◄──► │  Discord              │
 │  wss://discord-gateway    │       │  demo server          │
-│  .kimaki.dev              │       │  free models, no keys │
+│  .kimaki.dev              │       │  $2/mo capped model   │
 └──────────────────────────┘       └──────────────────────┘
 ```
 
@@ -54,8 +56,7 @@ fly apps create kimaki-demo --org kimaki-demo
 fly volumes create kimaki_data --size 5 --region iad --app kimaki-demo
 
 # deploy
-cd kimaki-demo
-fly deploy
+node kimaki-demo/deploy.ts
 ```
 
 ## First-time authorization
@@ -76,12 +77,13 @@ Visit that URL in your browser, select the demo Discord server, and click "Autho
 
 ## Updating
 
-Redeploy to pull the latest `kimaki@latest` from npm:
+The demo runs the **local** kimaki checkout, not npm, so a fix reaches the demo without a release. `deploy.ts` builds `../kimaki`, packs it into `kimaki.tgz` (gitignored) and runs `fly deploy`, which installs the tarball:
 
 ```bash
-cd kimaki-demo
-fly deploy
+node kimaki-demo/deploy.ts
 ```
+
+Plain `fly deploy` fails at `COPY kimaki.tgz`. Extra flags go to `fly deploy`, for example `node kimaki-demo/deploy.ts --remote-only`.
 
 The persistent volume keeps all credentials and project data across deploys.
 

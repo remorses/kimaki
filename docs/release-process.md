@@ -12,7 +12,7 @@ description: >
 ```
 publish → gh release create → /tmp/kimaki-release.md → #changelog post → website deploy
 
-kimaki-demo deploy (separate, when asked): bump Dockerfile version → pnpm fly deploy
+kimaki-demo deploy (separate, when asked): node kimaki-demo/deploy.ts (packs the local kimaki checkout)
 ```
 
 ## 1. post-publish release notification
@@ -51,13 +51,13 @@ The website shows the changelog and install instructions, so it must be updated 
 
 `kimaki-demo/` is the Fly.io app for the public try-Kimaki bot in the official Kimaki Discord. People use it to try Kimaki without a local install.
 
-Always bump `kimaki-demo/Dockerfile` (`kimaki@x.y.z`) to `npm view kimaki version` before deploy.
+The demo runs the local `kimaki/` checkout, packed by `deploy.ts`, so it needs no npm release and no version bump.
 
 ```bash
+node kimaki-demo/deploy.ts   # build + pack ../kimaki, then fly deploy
 cd kimaki-demo
-pnpm fly logs            # live logs
-pnpm fly ssh console     # inspect /data/kimaki.log
-pnpm fly deploy          # rebuild + deploy
+pnpm fly logs                # live logs
+pnpm fly ssh console         # inspect /data/kimaki.log
 ```
 
 If `fly` says no access token, the local 30-day flyctl session expired. Export `FLY_ACCESS_TOKEN` from `access_token` in `~/.fly/config.yml`, or run `fly auth login`.
