@@ -36,6 +36,8 @@ const dataDir = tempDataDir()
 const bigUsage = { inputTokens: 120_000, outputTokens: 1, totalTokens: 120_001 }
 const WARM_INTERVAL_MS = 400
 const WARM_MAX_MS = 1_500
+const quickJob = Promise.withResolvers<void>()
+const stuckJob = Promise.withResolvers<void>()
 
 function bigText(text: string) {
   return [
@@ -65,13 +67,17 @@ beforeAll(async () => {
   server = await startOpencodeTestServer({
     plugins: [path.resolve('src/test/generate-log-plugin')],
     models: { [TEST_MODEL]: { name: TEST_MODEL, limit: { context: 1_000_000, output: 32_000 } } },
+    beforeModelResponse: ({ latestUserText }) => {
+      if (latestUserText.startsWith('quickjob-marker run')) return quickJob.promise
+      if (latestUserText.startsWith('stuckjob-marker run')) return stuckJob.promise
+    },
     matchers: [
       // OpenCode rejects a summary without the template headings.
       { id: 'compaction-summary', priority: 900, when: { latestUserTextIncludes: 'You MUST use this format for your response' }, then: { parts: textParts('## Objective\n- Keep coordinating') } },
       ...delegate({ marker: 'keepwarm-marker', worker: 'quickjob-marker', channelId: twin.channelId }),
       { id: 'capped', priority: 100, when: { latestUserTextIncludes: 'capped-marker' }, then: { parts: [...bigText('IDLE')] } },
-      { id: 'quickjob', priority: 100, when: { latestUserTextIncludes: 'quickjob-marker' }, then: { parts: textParts('Quick job done.'), partDelaysMs: [0, 1_200, 0, 0] } },
-      { id: 'stuckjob', priority: 100, when: { latestUserTextIncludes: 'stuckjob-marker' }, then: { parts: textParts('Stuck job done.'), partDelaysMs: [0, 5_000, 0, 0] } },
+      { id: 'quickjob', priority: 100, when: { latestUserTextRegex: '^quickjob-marker run' }, then: { parts: textParts('Quick job done.') } },
+      { id: 'stuckjob', priority: 100, when: { latestUserTextRegex: '^stuckjob-marker run' }, then: { parts: textParts('Stuck job done.') } },
       { id: 'woken', priority: 300, when: { latestUserTextRegex: '<session-finished[\\s\\S]*Quick job done\\.' }, then: { parts: [...bigText('The worker finished.')] } },
     ],
   })
@@ -84,6 +90,8 @@ beforeAll(async () => {
 }, 60_000)
 
 afterAll(async () => {
+  quickJob.resolve()
+  stuckJob.resolve()
   await bot?.stop()
   await twin?.stop()
   await server?.stop()
@@ -108,10 +116,19 @@ test('the coordinator stays warm while its worker runs, then compacts', async ()
   await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Start keepwarm-marker' })
   const root = await waitFor({ label: 'coordinator session', check: async () => bot.store.getState().roots[channelId] })
   const worker = await discord.channel(channelId).waitForThread({ predicate: (thread) => thread.name === 'Worker quickjob-marker' })
+  await waitForBotMessageContaining({ discord, threadId: worker.id, text: '*using ' })
+  const client = await server.client()
+  await waitFor({ label: 'coordinator idle after dispatch', check: async () => !Object.hasOwn(await client.session.active(), root) })
+  const before = keepAlives(root)
+  await waitFor({ label: 'keep-alive with only the worker running', check: async () => keepAlives(root) > before })
+  quickJob.resolve()
   await waitForFooter({ discord, threadId: worker.id })
   await waitForBotMessageContaining({ discord, threadId: channelId, text: 'The worker finished.' })
   await waitForFooter({ discord, threadId: channelId })
-  await waitFor({ label: 'compaction after the wake', check: async () => (await compactions(root)) === 1 || null })
+  await waitFor({
+    label: 'idle after compaction',
+    check: async () => (await compactions(root)) === 1 && !Object.hasOwn(await client.session.active(), root),
+  })
 
   expect(await discord.channel(channelId).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
@@ -123,9 +140,6 @@ test('the coordinator stays warm while its worker runs, then compacts', async ()
     The worker finished.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
-  // The worker runs 1.2s, a keep-alive is due every 0.4s.
-  expect(keepAlives(root)).toBeGreaterThan(0)
-  const client = await server.client()
   const messages = await client.message.list({ sessionID: root, order: 'asc', limit: 30 })
   // No compaction before the wake: the channel was busy.
   expect(messages.data.map((message) => message.type)).toMatchInlineSnapshot(`
@@ -160,8 +174,16 @@ test('a stuck worker stops the warmup at the cap', async () => {
   await waitFor({ label: 'compaction at the cap', check: async () => (await compactions(root)) === 2 })
   const workerMessagesAtCap = await discord.thread(worker.threadId).getMessages()
   const atCap = keepAlives(root)
+  stuckJob.resolve()
   await waitForFooter({ discord, threadId: worker.threadId })
 
+  expect(await discord.thread(worker.threadId).text()).toMatchInlineSnapshot(`
+    "--- from: assistant (TestBot)
+    -# » **CLI:** stuckjob-marker run
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    Stuck job done.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
   expect(workerMessagesAtCap.some(isFooter)).toBe(false)
   expect(atCap - before).toBeGreaterThan(0)
   expect(atCap - before).toBeLessThanOrEqual(Math.floor(WARM_MAX_MS / WARM_INTERVAL_MS))

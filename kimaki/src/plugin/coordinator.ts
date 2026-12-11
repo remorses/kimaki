@@ -112,7 +112,7 @@ function readWarmup(value: unknown): Warmup | null {
 }
 
 // busy: a coordinator or a thread of its channel runs. sleeping: a sleep of at most
-// 45 minutes waits for its wake. running: the session's own run. warmingMs: how long
+// 45 minutes waits for its wake. running: the session's own run or a worker note in transit. warmingMs: how long
 // OpenCode's own `warming` keeps it warm after a real request, null when off.
 // From the bot (lock-routes.ts); null when it does not answer (bot stopped): that ends the warmup.
 type WarmupState = { busy: boolean; sleeping: boolean; running: boolean; warmingMs: number | null }

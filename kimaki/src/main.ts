@@ -222,7 +222,7 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
     disabledPrompt: options.disabledPrompt ?? [],
     coordinatorDefault: options.coordinator ?? true,
     warmupTimers: options.warmupTimers ?? null,
-    features: { withSleepLock: createSleepLock(), waitForPlugin: createPluginWait({ opencode }), agentUi, voiceCalls, ingress },
+    features: { withSleepLock: createSleepLock(), waitForPlugin: createPluginWait({ opencode }), agentUi, voiceCalls, coordinatorNotes, ingress },
   }
   const scheduler = createScheduler({
     bot,

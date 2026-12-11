@@ -13,6 +13,7 @@ import { ChannelType, type Client, type TextChannel, type ThreadChannel } from '
 import type { AgentUi } from './agent-ui.ts'
 import type { Analytics } from './analytics.ts'
 import type { PromptSection } from './builtin-skills.ts'
+import type { CoordinatorNotes } from './coordinator.ts'
 import type { KimakiDb } from './db.ts'
 import type { EffectsRunner } from './effects.ts'
 import { ConfigError, DbError, DiscordError, OpenCodeError, OpenCodeUnavailableError } from './errors.ts'
@@ -50,6 +51,7 @@ export type BotFeatures = {
   waitForPlugin: PluginWait
   agentUi: AgentUi
   voiceCalls: VoiceCalls
+  coordinatorNotes: CoordinatorNotes
   ingress: Ingress
 }
 

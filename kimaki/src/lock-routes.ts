@@ -295,7 +295,7 @@ function coordinatorBusy(bot: Bot, sessionId: string): boolean {
   return view.coordinator && conversationTyping({ threads, threadId: channelId })
 }
 
-// The session's own run, also while it waits for the user: a compaction would queue behind it.
+// A background subagent can still be working after its root leaves session.active.
 function sessionRunning(bot: Bot, sessionId: string): boolean {
   const { sessionThreads, roots, threads } = bot.store.getState()
   const threadId = sessionThreads[sessionId]
@@ -367,10 +367,20 @@ export const lockRoutes = {
   'session.warmup': route({
     // directory: the plugin's location, whose config OpenCode's own warming reads.
     input: z.object({ sessionId: text('sessionId'), directory: z.string().optional() }),
-    run: async (bot, { sessionId, directory }) => {
+    run: async (bot, { sessionId, directory }, signal) => {
       const [sleeping, warmingMs] = await Promise.all([sleepsWarm(bot, sessionId), directory ? openCodeWarmingMs(bot, directory) : null])
       if (sleeping instanceof Error) return sleeping
-      return { busy: coordinatorBusy(bot, sessionId), sleeping, running: sessionRunning(bot, sessionId), warmingMs }
+      const { sessionThreads, roots } = bot.store.getState()
+      const channelId = sessionThreads[sessionId]
+      const finishing = !!channelId && roots[channelId] === sessionId && bot.features.coordinatorNotes.isFinishing(channelId)
+      const busy = finishing || coordinatorBusy(bot, sessionId)
+      const running = finishing || sessionRunning(bot, sessionId)
+      if (running) return { busy, sleeping, running, warmingMs }
+      // After the note is handed off, OpenCode reports the wake as active before the
+      // bot gets execution.started. Check after reading `finishing` to cover that gap.
+      const active = await oc(bot, 'session.active', (client) => client.session.active({ signal }))
+      if (active instanceof Error) return active
+      return { busy, sleeping, running: Object.hasOwn(active, sessionId), warmingMs }
     },
   }),
   restart: route({

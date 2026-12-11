@@ -77,15 +77,23 @@ export type TestModel = {
   requests: TestModelRequest[]
 }
 
-async function startTestModel({ matchers }: { matchers: DeterministicMatcher[] }) {
+async function startTestModel({
+  matchers,
+  beforeResponse,
+}: {
+  matchers: DeterministicMatcher[]
+  beforeResponse?: (request: TestModelRequest) => Promise<void> | void
+}) {
   const model: TestModel = { matchers, requests: [] }
   const server = http.createServer((request, response) => {
     const chunks: Buffer[] = []
     request.on('data', (chunk: Buffer) => chunks.push(chunk))
-    request.on('end', () => {
+    request.on('end', async () => {
       try {
         const { prompt } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Parameters<typeof resolveResponse>[0]
-        model.requests.push({ latestUserText: getLatestUserText({ prompt }), raw: JSON.stringify(prompt) })
+        const modelRequest = { latestUserText: getLatestUserText({ prompt }), raw: JSON.stringify(prompt) }
+        model.requests.push(modelRequest)
+        if (beforeResponse) await beforeResponse(modelRequest)
         response.setHeader('content-type', 'application/json')
         response.end(JSON.stringify(resolveResponse({ prompt, settings: { strict: false, matchers: model.matchers } })))
       } catch (error) {
@@ -131,6 +139,7 @@ export const TEST_GIT_ENV = {
 
 export async function startOpencodeTestServer({
   matchers = [],
+  beforeModelResponse,
   permissions = [],
   commands = {},
   models = {},
@@ -140,6 +149,7 @@ export async function startOpencodeTestServer({
   warming,
 }: {
   matchers?: DeterministicMatcher[]
+  beforeModelResponse?: (request: TestModelRequest) => Promise<void> | void
   // OpenCode commands (`/name args` in Discord), e.g. { review: { template: 'Review: $ARGUMENTS' } }.
   commands?: Record<string, { template: string; description?: string }>
   // Appended after the allow-all rules: the last matching rule wins.
@@ -160,7 +170,7 @@ export async function startOpencodeTestServer({
   fs.mkdirSync(projectDirectory, { recursive: true })
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: projectDirectory })
   const serviceFile = path.join(root, 'state', 'opencode', 'service.json')
-  const testModel = await startTestModel({ matchers })
+  const testModel = await startTestModel({ matchers, beforeResponse: beforeModelResponse })
   const config = buildDeterministicOpencode2Config({
     model: TEST_MODEL,
     settings: { responderUrl: testModel.url },
@@ -887,8 +897,8 @@ export async function waitFor<T>({
 }
 
 export function isFooter(message: APIMessage): boolean {
-  const content = message.content
-  return content.startsWith('-# *') && content.includes('⋅') && !content.startsWith('-# *using ')
+  // The effects writer can merge the footer with another bot line.
+  return message.content.split('\n').some((line) => line.startsWith('-# *') && line.includes('⋅') && !line.startsWith('-# *using '))
 }
 
 // Waits until the thread has `count` footers from the bot.

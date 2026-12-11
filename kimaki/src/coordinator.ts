@@ -292,15 +292,28 @@ function coordinatorModeUsed(bot: Bot): boolean {
   return bot.coordinatorDefault || Object.values(bot.store.getState().coordinator).includes(true)
 }
 
+export type CoordinatorNotes = ReturnType<typeof createCoordinatorNotes>
+
 export function createCoordinatorNotes() {
   const registered: { bot: Bot | null } = { bot: null }
+  const pending = new Map<RunEnded, string>()
   return {
     register(bot: Bot) {
       registered.bot = bot
     },
     runEnded(run: RunEnded) {
       const bot = registered.bot
-      if (bot && coordinatorModeUsed(bot)) void noteRunEnded(bot, run)
+      if (!bot || !coordinatorModeUsed(bot)) return
+      const channelId = bot.store.getState().threads[run.threadId]?.channelId
+      if (channelId === run.threadId) return
+      // Start before the reducer clears the worker's turn. The channel is not idle
+      // between the end of the run and handing its completion to OpenCode.
+      if (channelId) pending.set(run, channelId)
+      void noteRunEnded(bot, run).finally(() => pending.delete(run))
+    },
+    isFinishing(channelId: string): boolean {
+      for (const channel of pending.values()) if (channel === channelId) return true
+      return false
     },
   }
 }
