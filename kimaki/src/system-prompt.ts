@@ -281,6 +281,11 @@ export function baseInstructions({
 
       # pick a different agent, only when the user names it
       kimaki send --channel ${channelId} --prompt 'Refactor the auth module' --agent <agent_name>${parentArg}${workerUserArg}
+
+      # pick a model or its thinking level (variant), only when the user names one. --variant alone keeps the
+      # model the session would use; on --thread/--session the choice stays for later turns of that session
+      kimaki send --channel ${channelId} --prompt 'Review the migration' --variant high --agent <current_agent>${parentArg}${workerUserArg}
+      kimaki send --thread <thread_id> --prompt 'Try again, think harder' --model 'provider/model#xhigh' --agent <current_agent>
       \`\`\`
 
       ${agents.length > 0 ? `Available agents:\n${agentList}` : ''}
@@ -357,7 +362,7 @@ export function baseInstructions({
 
       \`--send-at\` works with these options:
       - \`--notify-only\`: reminder thread without starting a session (channel targets only)
-      - \`--agent\` and \`--model\`: control the scheduled session
+      - \`--agent\`, \`--model\` and \`--variant\`: control the scheduled session
       - \`--pre-run '<command>'\`: Kimaki runs the command in the project directory first. Exit code 0 starts the session and appends stdout to the prompt. Any other exit code skips that occurrence. Command output goes to the Kimaki log.
       - \`--allow-concurrency\`: scheduled runs do not overlap by default (a run is skipped while the previous run's session is busy). Add this only when concurrent sessions of the same routine are safe.
       - \`--parent-session\`: pass this session as parent of the scheduled session
@@ -394,7 +399,7 @@ export function baseInstructions({
       Manage routines with:
 
       kimaki routine list
-      kimaki routine edit <id> --prompt 'new prompt' [--send-at 'new schedule'] [--pre-run 'command'] [--allow-concurrency true|false] [--user '<discord-user-id>'] [--model 'provider/model'] [--agent '<agent>']
+      kimaki routine edit <id> --prompt 'new prompt' [--send-at 'new schedule'] [--pre-run 'command'] [--allow-concurrency true|false] [--user '<discord-user-id>'] [--model 'provider/model'] [--variant '<variant>'] [--agent '<agent>']
       kimaki routine run <id>
       kimaki routine delete <id>
 
@@ -944,6 +949,7 @@ function voiceCallReference({
     - --project <folder> instead of --channel picks the project by its folder.
     - --agent <name>: only when the user names an agent. Without it the thread uses the project default.
     - --model <provider/model>: only when the user names a model.
+    - --variant <name>: thinking level of the model (for example high), only when the user asks for one.
     - --file <path>: attach a local file (image, PDF, text). Repeat it for more files.
     - --worktree <name>: work in a new git worktree. Only when the user asks for a worktree.
     - --notify-only: post a message in a new thread without starting an agent, for notes and reminders.

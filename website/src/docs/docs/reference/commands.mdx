@@ -179,7 +179,8 @@ kimaki send --channel <channel-id> --prompt 'daily report' --send-at '0 9 * * 1-
 | `-f, --file <path>`        | Attach a local file (repeatable)                                            |
 | `-n, --name <text>`        | Thread name                                                                 |
 | `--agent <name>`           | Agent ID                                                                    |
-| `--model <provider/model>` | Model for the new session                                                   |
+| `--model <provider/model>` | Model for the session; `provider/model#variant` also sets the thinking level |
+| `--variant <name>`         | Thinking level (variant) of the model, e.g. `high`. Alone it keeps the model the session would use |
 | `-u, --user <id>`          | Add this Discord user to the thread (repeatable)                            |
 | `--cwd <path>`             | Existing project subfolder or linked Git worktree                           |
 | `--worktree [name]`        | Create a custom Git worktree (automatic name when omitted)                  |
@@ -217,7 +218,7 @@ kimaki send --channel <channel-id> --prompt 'daily report' --send-at '0 9 * * 1-
 | Command               | Description                                                                              | Options                                                                                      |
 | --------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `routine list`        | List routines (planned, running, failed)                                                 | `--json`, `--all`                                                                            |
-| `routine edit <routineId>` | Change a planned routine. An empty string clears a value                            | `--prompt`, `--send-at`, `--agent`, `--model`, `-u, --user`, `--pre-run`, `--allow-concurrency` |
+| `routine edit <routineId>` | Change a planned routine. An empty string clears a value                            | `--prompt`, `--send-at`, `--agent`, `--model`, `--variant`, `-u, --user`, `--pre-run`, `--allow-concurrency` |
 | `routine delete <routineId>` | Delete a routine                                                                  |                                                                                              |
 | `routine run <routineId>` | Run a routine now                                                                     |                                                                                              |
 | `sleep`               | Wake this session later with a new message in the same thread. Run it last, after your text | `--duration`, `--until`, `--reason`, `-s, --session`                                     |

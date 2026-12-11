@@ -138,10 +138,12 @@ test('routine list/edit/run/delete and /routines with Run now and Delete buttons
     "{"routineId":4,"updated":["prompt","sendAt","agent","preRun","user","allowConcurrency"]}
     "
   `)
+  // `provider/model#variant` is stored as the model and its variant.
+  await cli(['routine', 'edit', String(once.routineId), '--model', 'deterministic-provider/deterministic-v2#high'])
   expect(await cli(['task', 'list'])).toMatchInlineSnapshot(`
-    "id | status | schedule | nextRunAt | channel | thread | user | agent | model | preRun | allowConcurrency | prompt
-    4 | planned | cron 30 9 * * 1-5 | 2030-01-02T09:30:00.000Z | 200000000000000100 | - | - | plan | - | - | true | Daily digest, short
-    5 | planned | once | 2030-01-05T09:00:00.000Z | 200000000000000100 | - | - | - | - | - | false | Renew the certificate
+    "id | status | schedule | nextRunAt | channel | thread | user | agent | model | variant | preRun | allowConcurrency | prompt
+    4 | planned | cron 30 9 * * 1-5 | 2030-01-02T09:30:00.000Z | 200000000000000100 | - | - | plan | - | - | - | true | Daily digest, short
+    5 | planned | once | 2030-01-05T09:00:00.000Z | 200000000000000100 | - | - | - | deterministic-provider/deterministic-v2 | high | - | false | Renew the certificate
     "
   `)
 

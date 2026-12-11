@@ -56,7 +56,7 @@ import { agentUiRoutes } from './agent-ui.ts'
 import { oc, projectOf, type Bot, type ModelChoice } from './bot.ts'
 import { createLoginRoutes } from './commands/login-commands.ts'
 import { mcpRoutes } from './commands/mcp-commands.ts'
-import { applyAgent, createPreferenceRoutes, switchModel, variantChoices, variantModel } from './commands/preference-commands.ts'
+import { applyAgent, createPreferenceRoutes, variantChoices, variantModel } from './commands/preference-commands.ts'
 import { sessionRoutes } from './commands/session-commands.ts'
 import { SKIPPED_COMMANDS, threadRoutes } from './commands/thread-commands.ts'
 import { worktreeRoutes } from './commands/worktree-commands.ts'
@@ -80,7 +80,7 @@ import { dispatch } from './prompt.ts'
 import { createQuestionHandlers } from './questions.ts'
 import type { Route } from './routes.ts'
 import { taskRoutes } from './scheduler.ts'
-import { catalogReady, startSession } from './sessions.ts'
+import { catalogReady, startSession, switchModel } from './sessions.ts'
 
 const logger = createLogger('COMMANDS')
 

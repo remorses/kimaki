@@ -17,7 +17,6 @@
 // keyed by a short hash (custom IDs max 100 chars), dropped after 10 minutes.
 
 import crypto from 'node:crypto'
-import { setTimeout as sleep } from 'node:timers/promises'
 import * as orm from 'drizzle-orm'
 import {
   SlashCommandBuilder,
@@ -34,7 +33,7 @@ import { ConfigError, DbError } from '../errors.ts'
 import { button, buttonRow, paginate, selectedPage, selectRow, type UiMessage } from '../format-parts.ts'
 import { replyError, resolveTarget, respondChoices, type InteractionRoutes, type InteractionTarget } from '../interaction-context.ts'
 import * as schema from '../schema.ts'
-import { agentSelection, primaryAgents, switchAgent } from '../sessions.ts'
+import { agentSelection, checkVariant, enabledModels, primaryAgents, switchAgent, switchModel } from '../sessions.ts'
 
 const MODEL_PREFIX = 'model:'
 const MODEL_RESET_PREFIX = 'model_reset:'
@@ -61,14 +60,7 @@ function modelLabel(model: { providerID: string; id: string; variant?: string | 
   return `${model.providerID}/${model.id}${model.variant ? ` (${model.variant})` : ''}`
 }
 
-// --- Writes, shared with `kimaki channel` (lock-routes.ts) and `kimaki send --model`.
-
-// From the next step of the session.
-export async function switchModel(bot: Bot, { sessionId, model }: { sessionId: string; model: ModelChoice }) {
-  const choice = { providerID: model.providerID, id: model.id, ...(model.variant && { variant: model.variant }) }
-  const result = await oc(bot, 'session.switchModel', (client) => client.session.switchModel({ sessionID: sessionId, model: choice }))
-  if (result instanceof Error) return result
-}
+// --- Writes, shared with `kimaki channel` (lock-routes.ts).
 
 // Default model of new sessions in the channel.
 export async function setChannelModel(bot: Bot, { channelId, model }: { channelId: string; model: ModelChoice }): Promise<DbError | void> {
@@ -211,28 +203,6 @@ async function resetButtons(bot: Bot, { target, hash }: { target: InteractionTar
   return buttons.length > 0 ? [buttonRow(buttons)] : []
 }
 
-async function enabledModels(bot: Bot, directory: string) {
-  const location = { directory }
-  const load = () =>
-    Promise.all([
-      oc(bot, 'model.list', (client) => client.model.list({ location })),
-      oc(bot, 'provider.list', (client) => client.provider.list({ location })),
-    ])
-  let [models, providers] = await load()
-  // TODO: drop the retry once OpenCode awaits location load. model.list and provider.list return
-  // empty data on the first call for a cold location (reproduced on v2.0.26 with a fresh directory).
-  for (let attempt = 0; attempt < 5 && !(models instanceof Error) && models.data.length === 0; attempt++) {
-    await sleep(300)
-    ;[models, providers] = await load()
-  }
-  if (models instanceof Error) return models
-  if (providers instanceof Error) return providers
-  const names = new Map(providers.data.map((provider) => [provider.id, provider.name]))
-  return models.data
-    .filter((model) => model.enabled)
-    .map((model) => ({ ...model, providerName: names.get(model.providerID) ?? model.providerID }))
-}
-
 // An agent shortcut uses its configured model; /model-variant uses the current model.
 async function baseModel(bot: Bot, { target, agent }: { target: InteractionTarget; agent?: string }) {
   const selected = agent ? await agentSelection(bot, { directory: target.directory, agent }) : null
@@ -255,12 +225,7 @@ async function baseModel(bot: Bot, { target, agent }: { target: InteractionTarge
 export async function variantModel(bot: Bot, { target, variant, agent }: { target: InteractionTarget; variant: string; agent?: string }): Promise<Error | ModelChoice> {
   const base = await baseModel(bot, { target, agent })
   if (base instanceof Error) return base
-  const { info } = base
-  if (!info.variants.some((candidate) => candidate.id === variant)) {
-    const known = info.variants.map((candidate) => `\`${candidate.id}\``).join(', ') || 'none'
-    return new ConfigError({ reason: `\`${info.providerID}/${info.id}\` has no thinking level \`${variant}\`. Available: ${known}` })
-  }
-  return { providerID: info.providerID, id: info.id, variant }
+  return checkVariant(base.info, variant)
 }
 
 // Autocomplete of `variant`: the thinking levels of the model in use.

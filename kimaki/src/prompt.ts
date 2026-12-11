@@ -20,8 +20,8 @@ import * as errore from 'errore'
 
 import {
   fetchConversation,
+  modelFlags,
   oc,
-  parseModel,
   projectChannelOf,
   projectOf,
   rootSession,
@@ -34,7 +34,6 @@ import {
   type ModelChoice,
   type PromptFile,
 } from './bot.ts'
-import { switchModel } from './commands/preference-commands.ts'
 import { noteThreadPrompt } from './coordinator.ts'
 import { ConfigError, DbError, DiscordError, OpenCodeError, OpenCodeUnavailableError } from './errors.ts'
 import { formatError, NOTIFY_MESSAGE_FLAGS } from './format-parts.ts'
@@ -44,7 +43,7 @@ import { discordMessageId, formatEcho, queuedItems } from './queue.ts'
 import { noAnswerError, parseRemoteResult, remoteEnvelope, promptFilePath, REMOTE_TIMEOUT_MS, type RemoteResult } from './remote-send.ts'
 import { parseTextMessage, type Route } from './routes.ts'
 import { allMessages } from './session-events.ts'
-import { addFollowers, ensureSessionMarker, forkBtw, isSessionGone, liveProject, replaceGoneSession, startSession, switchAgent, conversationProject } from './sessions.ts'
+import { addFollowers, agentSelection, ensureSessionMarker, forkBtw, isSessionGone, liveProject, replaceGoneSession, startSession, switchAgent, switchModel, withVariant, conversationProject } from './sessions.ts'
 import { cancelSleep } from './sleeps.ts'
 import type { ScheduledRun } from './system-prompt.ts'
 import { attachmentsBlock, stripTurnContext, type PromptAttachment, type TurnContext } from './system-prompt.ts'
@@ -459,7 +458,7 @@ export async function dispatch(
   }
   switch (route.kind) {
     case 'btw':
-      return forkBtw(bot, { source: conversation, text: route.text, author, messageId, files, agent: route.agent, parentSessionId, sender })
+      return forkBtw(bot, { source: conversation, text: route.text, author, messageId, files, agent: route.agent, model, parentSessionId, sender })
     case 'new-session':
       // A fresh conversation in the same channel, with no history.
       return startSession(bot, {
@@ -587,6 +586,23 @@ async function remoteSend(bot: Bot, input: SendInput) {
   })
 }
 
+// The model a `kimaki send` follow-up switches to: --model, else the model a new --agent brings,
+// else the session's own. --variant sets its thinking level; OpenCode keeps it for the session.
+async function followUpModel(
+  bot: Bot,
+  { sessionId, model, variant, agent }: { sessionId: string; model: { providerID: string; id: string } | null; variant: string | null; agent?: string },
+): Promise<Error | ModelChoice | null> {
+  if (!variant) return model && { ...model, variant: null }
+  const info = await oc(bot, 'session.get', (client) => client.session.get({ sessionID: sessionId }))
+  if (info instanceof Error) return info
+  const directory = info.location.directory
+  const selected = !model && agent ? await agentSelection(bot, { directory, agent }) : null
+  if (selected instanceof Error) return selected
+  // Naming the session's current agent keeps its model, like switchAgent.
+  const agentModel = selected && selected.agent !== info.agent ? selected.model : null
+  return withVariant(bot, { directory, model: model ?? agentModel ?? info.model ?? null, agent: selected?.agent ?? info.agent ?? null, variant })
+}
+
 // `localOnly`: never forward to another machine (remote envelopes, scheduled runs).
 // `task`: a scheduled run; its input shows as "» routine #N: prompt".
 // `shownIn`: a Discord message that already shows the prompt (remote envelope, clicked buttons).
@@ -636,12 +652,17 @@ export async function send(
       const followed = await addFollowers(bot, { sessionId, userIds })
       if (followed instanceof Error) logger.warn(`followers of ${sessionId}`, followed)
     }
-    const explicit = input.model ? parseModel(input.model, null) : null
-    if (input.model && !explicit) return new ConfigError({ reason: 'Use --model provider/model' })
-    // The coordinator keeps its model; /model in its channel changes it.
-    const model = explicit && thread.isThread() ? { ...explicit, variant: null } : null
-    if (explicit && !model) logger.log(`ignoring --model ${input.model} of a prompt to coordinator ${thread.id}`)
-    if (model) {
+    const flags = modelFlags(input)
+    if (flags instanceof Error) return flags
+    // The coordinator keeps its model; /model in its channel changes it. A btw fork of it is a worker.
+    const fork = route.kind === 'btw'
+    const applies = thread.isThread() || fork
+    if ((flags.model || flags.variant) && !applies) logger.log(`ignoring --model/--variant of a prompt to coordinator ${thread.id}`)
+    const agent = route.kind === 'steer' || route.kind === 'btw' ? route.agent : undefined
+    const model = applies ? await followUpModel(bot, { sessionId, ...flags, agent }) : null
+    if (model instanceof Error) return model
+    // A btw fork switches itself (forkBtw): the source keeps its model.
+    if (model && !fork) {
       const switched = await switchModel(bot, { sessionId, model })
       if (switched instanceof Error) return switched
     }
@@ -690,8 +711,8 @@ export async function send(
     if (!action || (effect !== 'allow' && effect !== 'deny' && effect !== 'ask')) return new ConfigError({ reason: 'Use --permission tool[:pattern]:allow|deny|ask' })
     permissions.push({ action, resource: parts.join(':') || '*', effect })
   }
-  const model = input.model ? parseModel(input.model, null) : null
-  if (input.model && !model) return new ConfigError({ reason: 'Use --model provider/model' })
+  const flags = modelFlags(input)
+  if (flags instanceof Error) return flags
   const first = route.kind === 'shell' || route.kind === 'command' || route.kind === 'skill'
     ? route
     : { kind: 'steer' as const, text: route.text, agent: input.agent }
@@ -717,7 +738,8 @@ export async function send(
     task,
     worktree,
     baseBranch: input.baseBranch,
-    ...(model && { model: { ...model, variant: null } }),
+    ...(flags.model && { model: { ...flags.model, variant: null } }),
+    ...(flags.variant && { variant: flags.variant }),
   })
 }
 

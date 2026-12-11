@@ -73,7 +73,7 @@ Make reminder prompts **detailed**: the future reader has no context, so include
 - **Maintenance cron**: rotate secrets, check dependency updates, clean stale branches on a `0 9 1 * *` monthly schedule.
 - **Project memory**: have the routine read and update a markdown file in the repo each run.
 
-Most other `send` flags (`--notify-only`, `--worktree`, `--base-branch`, `--cwd`, `--name`, `--agent`, `--model`, `--user`, `--permission`) work with `--send-at`. Two do not:
+Most other `send` flags (`--notify-only`, `--worktree`, `--base-branch`, `--cwd`, `--name`, `--agent`, `--model`, `--variant`, `--user`, `--permission`) work with `--send-at`. Two do not:
 
 - `--wait`: the routine runs in the future.
 - `--file`: put the file in the project and name it in the prompt.
@@ -141,7 +141,7 @@ Routines **do not overlap by default**. If the session of the last run is still 
 ```bash
 kimaki routine list
 kimaki routine edit <id> --prompt 'new prompt' [--send-at 'new schedule'] \
-  [--agent <name>] [--model <provider/model>] [--pre-run 'command'] \
+  [--agent <name>] [--model <provider/model>] [--variant <name>] [--pre-run 'command'] \
   [--allow-concurrency true|false] [--user '<discord-user-id>']
 kimaki routine edit <id> --user ''
 kimaki routine run <id>

@@ -23,7 +23,8 @@ export function registerSendCommand(cli: Goke) {
     .option('-f, --file <path>', wrapJsonSchema<string[]>({ type: 'array', items: { type: 'string' }, description: 'Attach a local file (repeatable)' }))
     .option('-n, --name <text>', 'Thread name')
     .option('--agent <name>', 'Agent ID')
-    .option('--model <provider/model>', 'Model for the new session')
+    .option('--model <provider/model>', 'Model for the session; provider/model#variant also sets the thinking level')
+    .option('--variant <name>', 'Thinking level (variant) of the model, e.g. high. Alone it keeps the model the session would use')
     .option('-u, --user <id>', wrapJsonSchema<string[]>({ type: 'array', items: { type: 'string' }, description: 'Add this Discord user to the thread (repeatable)' }))
     .option('--cwd <path>', 'Existing project subfolder or linked Git worktree')
     .option('--worktree [name]', 'Create a custom Git worktree (automatic name when omitted)')
@@ -45,7 +46,7 @@ export function registerSendCommand(cli: Goke) {
       if (target instanceof Error) fail(target)
       const input = {
         channelId: options.channel, project: options.project, ...target,
-        prompt: options.prompt, name: options.name, agent: options.agent, model: options.model, user: options.user,
+        prompt: options.prompt, name: options.name, agent: options.agent, model: options.model, variant: options.variant, user: options.user,
         cwd: options.cwd, worktree: options.worktree, baseBranch: options.baseBranch, parentSessionId: options.parentSession,
         permissions: options.permission, notifyOnly: options.notifyOnly,
         files: (options.file ?? []).map((file) => ({ uri: pathToFileURL(path.resolve(file)).href, name: path.basename(file) })),
@@ -110,9 +111,9 @@ export function registerScheduleCommands(cli: Goke) {
           process.stdout.write('No routines\n')
           return
         }
-        const header = 'id | status | schedule | nextRunAt | channel | thread | user | agent | model | preRun | allowConcurrency | prompt'
+        const header = 'id | status | schedule | nextRunAt | channel | thread | user | agent | model | variant | preRun | allowConcurrency | prompt'
         const rows = routines.map((routine) =>
-          [routine.id, routine.status, routine.schedule, routine.nextRunAt, routine.channelId, routine.threadId, routine.userId, routine.agent, routine.model, routine.preRun, routine.allowConcurrency, routine.prompt]
+          [routine.id, routine.status, routine.schedule, routine.nextRunAt, routine.channelId, routine.threadId, routine.userId, routine.agent, routine.model, routine.variant, routine.preRun, routine.allowConcurrency, routine.prompt]
             .map((value) => value ?? '-')
             .join(' | '),
         )
@@ -124,7 +125,8 @@ export function registerScheduleCommands(cli: Goke) {
       .option('--prompt <text>', 'New prompt')
       .option('--send-at <when>', 'New schedule: UTC ISO date ending in Z, or cron (UTC)')
       .option('--agent <name>', 'Agent for the scheduled session')
-      .option('--model <provider/model>', 'Model for the scheduled session')
+      .option('--model <provider/model>', 'Model for the scheduled session; provider/model#variant also sets the thinking level')
+      .option('--variant <name>', 'Thinking level (variant) of the model, e.g. high')
       .option('-u, --user <id>', 'Discord user ID added to each run\'s thread')
       .option('--pre-run <command>', 'Command to run before each run')
       .option('--allow-concurrency <bool>', 'true | false')
@@ -132,7 +134,7 @@ export function registerScheduleCommands(cli: Goke) {
         const flag = options.allowConcurrency
         if (flag && flag !== 'true' && flag !== 'false') fail(new Error('--allow-concurrency must be true or false'))
         await action({ route: 'task.edit', dataDir: options.dataDir, input: {
-          id: Number(routineId), prompt: options.prompt, sendAt: options.sendAt, agent: options.agent, model: options.model,
+          id: Number(routineId), prompt: options.prompt, sendAt: options.sendAt, agent: options.agent, model: options.model, variant: options.variant,
           user: options.user, preRun: options.preRun, allowConcurrency: flag ? flag === 'true' : undefined,
         } })
       })

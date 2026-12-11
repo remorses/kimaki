@@ -238,6 +238,74 @@ export async function agentSelection(bot: Bot, { directory, agent }: { directory
   return { agent: selected.id, model }
 }
 
+// Models with credentials in this location, with their thinking levels (`variants`).
+export async function enabledModels(bot: Pick<Bot, 'opencode'>, directory: string) {
+  const location = { directory }
+  const load = () =>
+    Promise.all([
+      oc(bot, 'model.list', (client) => client.model.list({ location })),
+      oc(bot, 'provider.list', (client) => client.provider.list({ location })),
+    ])
+  let [models, providers] = await load()
+  // TODO: drop the retry once OpenCode awaits location load. model.list and provider.list return
+  // empty data on the first call for a cold location (reproduced on v2.0.26 with a fresh directory).
+  for (let attempt = 0; attempt < 5 && !(models instanceof Error) && models.data.length === 0; attempt++) {
+    await sleep(300)
+    ;[models, providers] = await load()
+  }
+  if (models instanceof Error) return models
+  if (providers instanceof Error) return providers
+  const names = new Map(providers.data.map((provider) => [provider.id, provider.name]))
+  return models.data
+    .filter((model) => model.enabled)
+    .map((model) => ({ ...model, providerName: names.get(model.providerID) ?? model.providerID }))
+}
+
+// The error lists the model's thinking levels, so the caller can pick a valid one.
+export function checkVariant(
+  info: { providerID: string; id: string; variants: ReadonlyArray<{ id: string }> },
+  variant: string,
+): ConfigError | ModelChoice {
+  if (!info.variants.some((candidate) => candidate.id === variant)) {
+    const known = info.variants.map((candidate) => `\`${candidate.id}\``).join(', ') || 'none'
+    return new ConfigError({ reason: `\`${info.providerID}/${info.id}\` has no thinking level \`${variant}\`. Available: ${known}` })
+  }
+  return { providerID: info.providerID, id: info.id, variant }
+}
+
+// The model OpenCode runs a session without its own model on: its agent's model, else the
+// default model (SessionRunnerModel.select in OpenCode 2.4). `agent` null: OpenCode's default agent.
+async function agentOrDefaultModel(bot: Pick<Bot, 'opencode'>, { directory, agent }: { directory: string; agent: string | null }) {
+  const agents = await primaryAgents(bot, directory)
+  if (agents instanceof Error) return agents
+  const selected = agent ? agents.find((candidate) => candidate.id === agent) : agents[0]
+  if (selected?.model) return selected.model
+  const fallback = await oc(bot, 'model.default', (client) => client.model.default({ location: { directory } }))
+  if (fallback instanceof Error) return fallback
+  return fallback.data ?? null
+}
+
+// `model` with thinking level `variant` (`kimaki send --variant`). No model: the one the session's `agent` runs on.
+export async function withVariant(
+  bot: Pick<Bot, 'opencode'>,
+  { directory, model, agent, variant }: { directory: string; model: { providerID: string; id: string } | null; agent: string | null; variant: string },
+): Promise<Error | ModelChoice> {
+  const [models, base] = await Promise.all([enabledModels(bot, directory), model ?? agentOrDefaultModel(bot, { directory, agent })])
+  if (models instanceof Error) return models
+  if (base instanceof Error) return base
+  if (!base) return new ConfigError({ reason: 'No model configured. Pass --model provider/model or set one with /model.' })
+  const info = models.find((candidate) => candidate.providerID === base.providerID && candidate.id === base.id)
+  if (!info) return new ConfigError({ reason: `Model \`${base.providerID}/${base.id}\` is not available in this project. Run \`opencode models\` to list the models.` })
+  return checkVariant(info, variant)
+}
+
+// From the next step of the session.
+export async function switchModel(bot: Bot, { sessionId, model }: { sessionId: string; model: ModelChoice }) {
+  const choice = { providerID: model.providerID, id: model.id, ...(model.variant && { variant: model.variant }) }
+  const result = await oc(bot, 'session.switchModel', (client) => client.session.switchModel({ sessionID: sessionId, model: choice }))
+  if (result instanceof Error) return result
+}
+
 // OpenCode switches the agent and model separately, including the configured variant.
 export async function switchAgent(
   bot: Bot,
@@ -266,10 +334,7 @@ export async function switchAgent(
   }
   const choice = model ?? selected.model
   if (choice) {
-    const switched = await oc(bot, 'session.switchModel', (client) => client.session.switchModel({
-      sessionID: sessionId,
-      model: { providerID: choice.providerID, id: choice.id, ...(choice.variant && { variant: choice.variant }) },
-    }))
+    const switched = await switchModel(bot, { sessionId, model: choice })
     if (switched instanceof Error) return switched
   }
   const switched = await oc(bot, 'session.switchAgent', (client) => client.session.switchAgent({ sessionID: sessionId, agent: selected.agent }))
@@ -453,9 +518,10 @@ type ChannelDefaults = {
 
 // Agent and model of a new session: an agent the input asked for, else the
 // channel agent; the model from the input, that agent, the channel, the global default.
+// `variant` sets the thinking level of that model (OpenCode's default model when none is set).
 async function agentAndModel(
   bot: Bot,
-  { defaults, route, directory, explicitModel }: { defaults: ChannelDefaults | undefined; route: Route; directory: string; explicitModel?: ModelChoice },
+  { defaults, route, directory, explicitModel, variant }: { defaults: ChannelDefaults | undefined; route: Route; directory: string; explicitModel?: ModelChoice; variant?: string },
 ) {
   const requestedAgent = (route.kind === 'steer' && route.agent) || defaults?.channel_agent?.agent_name
   const selected = requestedAgent ? await agentSelection(bot, { directory, agent: requestedAgent }) : null
@@ -463,7 +529,9 @@ async function agentAndModel(
   const agentModel = route.kind === 'steer' && route.agent ? selected?.model : null
   const global = await globalModel(bot)
   if (global instanceof Error) return global
-  const choice = explicitModel ?? agentModel ?? parseModel(defaults?.channel_model?.model_id, defaults?.channel_model?.variant) ?? selected?.model ?? global
+  const picked = explicitModel ?? agentModel ?? parseModel(defaults?.channel_model?.model_id, defaults?.channel_model?.variant) ?? selected?.model ?? global
+  const choice = variant ? await withVariant(bot, { directory, model: picked, agent: selected?.agent ?? null, variant }) : picked
+  if (choice instanceof Error) return choice
   const model = choice
     ? { providerID: choice.providerID, id: choice.id, ...(choice.variant && { variant: choice.variant }) }
     : undefined
@@ -484,6 +552,7 @@ export async function startSession(
     threadName: explicitName,
     files: requestedFiles = [],
     model: explicitModel,
+    variant,
     permissions,
     parentSessionId,
     sender,
@@ -513,6 +582,8 @@ export async function startSession(
     files?: readonly PromptFile[]
     // Overrides the channel model for this session.
     model?: ModelChoice
+    // Thinking level of the session's model, checked against the model (`kimaki send --variant`).
+    variant?: string
     permissions?: PermissionRules
     parentSessionId?: string
     sender?: Sender
@@ -563,7 +634,7 @@ export async function startSession(
     const directory = checkout?.directory ?? input.directory
     const plugin = await bot.features.waitForPlugin(directory)
     if (plugin instanceof Error) return plugin
-    const chosen = await agentAndModel(bot, { defaults, route, directory, explicitModel })
+    const chosen = await agentAndModel(bot, { defaults, route, directory, explicitModel, variant })
     if (chosen instanceof Error) return chosen
     return { checkout, directory, files: input.files, ...chosen }
   })()
@@ -1006,6 +1077,7 @@ export async function forkBtw(
     messageId,
     files = [],
     agent,
+    model,
     parentSessionId,
     sender,
   }: {
@@ -1016,6 +1088,8 @@ export async function forkBtw(
     files?: readonly PromptFile[]
     // Another agent for the fork (/btw agent option, voice message); default keeps the source agent.
     agent?: string
+    // `kimaki send --model/--variant` with `. btw`: only the fork switches, the source keeps its model.
+    model?: ModelChoice | null
     // Explicit `kimaki send --parent-session`, recorded in the fork's marker.
     parentSessionId?: string
     sender?: Sender
@@ -1087,7 +1161,11 @@ export async function forkBtw(
     .catch((cause) => new DiscordError({ operation: 'send btw intro', cause }))
   if (intro instanceof Error) return intro
   if (agent) {
-    const switched = await switchAgent(bot, { sessionId: forked.id, directory: project.directory, agent })
+    const switched = await switchAgent(bot, { sessionId: forked.id, directory: project.directory, agent, model })
+    if (switched instanceof Error) return switched
+  }
+  if (!agent && model) {
+    const switched = await switchModel(bot, { sessionId: forked.id, model })
     if (switched instanceof Error) return switched
   }
 

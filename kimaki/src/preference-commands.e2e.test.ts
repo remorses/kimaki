@@ -685,3 +685,70 @@ test('naming the current agent again keeps the session model, and --model wins o
     }
   `)
 })
+
+// https://github.com/remorses/kimaki/issues/270
+test('kimaki send --variant sets the thinking level of new sessions and follow-ups', async () => {
+  const { discord, channelId } = twin
+  const started = await send(bot, { channelId, prompt: 'Variant send', variant: 'deep' })
+  if (started instanceof Error) throw started
+  const { threadId } = started
+  await waitForFooter({ discord, threadId })
+  const sendAndWait = async (input: { prompt: string; agent?: string; model?: string; variant?: string }, count: number) => {
+    const sent = await send(bot, { threadId, ...input })
+    if (sent instanceof Error) throw sent
+    await waitForFooter({ discord, threadId, count })
+    return (await sessionModel(threadId)).model
+  }
+  // A new agent brings its model; the variant applies to it. Later sends keep it.
+  const agent = await sendAndWait({ prompt: 'Agent variant', agent: 'thinker', variant: 'low' }, 2)
+  const kept = await sendAndWait({ prompt: 'Plain follow-up' }, 3)
+  const shorthand = await sendAndWait({ prompt: 'Shorthand', model: 'deterministic-provider/deterministic-v2#fast' }, 4)
+  expect(await discord.thread(threadId).text()).toMatchInlineSnapshot(`
+    "--- from: assistant (TestBot)
+    -# » **CLI:** Variant send
+    -# *using deterministic-provider/deterministic-v2 deep ⋅ build*
+    ok
+    -# *main ⋅ Ns ⋅ deterministic-v2#deep*
+    -# Switched model to Thinker (low)
+    -# Switched agent to Thinker
+    -# » **CLI:** Agent variant
+    ok
+    -# *main ⋅ Ns ⋅ deterministic-thinker#low ⋅ thinker*
+    -# » **CLI:** Plain follow-up
+    ok
+    -# *main ⋅ Ns ⋅ deterministic-thinker#low ⋅ thinker*
+    -# Switched model to deterministic-v2 (fast)
+    -# » **CLI:** Shorthand
+    ok
+    -# *main ⋅ Ns ⋅ deterministic-v2#fast ⋅ thinker*"
+  `)
+  expect({ agent, kept, shorthand }).toMatchInlineSnapshot(`
+    {
+      "agent": {
+        "id": "deterministic-thinker",
+        "providerID": "deterministic-provider",
+        "variant": "low",
+      },
+      "kept": {
+        "id": "deterministic-thinker",
+        "providerID": "deterministic-provider",
+        "variant": "low",
+      },
+      "shorthand": {
+        "id": "deterministic-v2",
+        "providerID": "deterministic-provider",
+        "variant": "fast",
+      },
+    }
+  `)
+
+  const unknown = await send(bot, { threadId, prompt: 'Unknown variant', variant: 'max' })
+  const conflict = await send(bot, { threadId, prompt: 'Two variants', model: 'deterministic-provider/deterministic-v2#fast', variant: 'deep' })
+  expect([unknown, conflict].map((result) => (result instanceof Error ? result.message : result))).toMatchInlineSnapshot(`
+    [
+      "\`deterministic-provider/deterministic-v2\` has no thinking level \`max\`. Available: \`fast\`, \`deep\`",
+      "--model deterministic-provider/deterministic-v2#fast and --variant deep name different variants. Pass only one.",
+    ]
+  `)
+  expect((await sessionModel(threadId)).model).toEqual(shorthand)
+})

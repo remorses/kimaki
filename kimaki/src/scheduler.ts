@@ -28,7 +28,7 @@ import {
 import * as errore from 'errore'
 import * as orm from 'drizzle-orm'
 
-import { oc, projectOf, threadOfSession, type Bot } from './bot.ts'
+import { modelFlags, oc, projectOf, threadOfSession, type Bot } from './bot.ts'
 import type { KimakiDb } from './db.ts'
 import { ConfigError, DbError, DiscordError } from './errors.ts'
 import type { InteractionRoutes } from './interaction-context.ts'
@@ -124,6 +124,7 @@ export function decodeTaskPayload(json: string): ConfigError | TaskJob {
   if (!prompt) return new ConfigError({ reason: 'Routine payload has no prompt' })
   const agent = text('agent')
   const model = text('model')
+  const variant = text('variant')
   const user = text('userId')
   const parentSessionId = text('parentSessionId')
   const permissions = list('permissions')
@@ -131,6 +132,7 @@ export function decodeTaskPayload(json: string): ConfigError | TaskJob {
     prompt,
     ...(agent !== null && { agent }),
     ...(model !== null && { model }),
+    ...(variant !== null && { variant }),
     ...(user !== null && { user: [user] }),
     ...(parentSessionId !== null && { parentSessionId }),
     ...(permissions !== null && { permissions }),
@@ -169,6 +171,8 @@ export function encodeTaskPayload({ send, preRun, allowConcurrency, username, in
     prompt: send.prompt,
     agent: send.agent ?? null,
     model: send.model ?? null,
+    // Not a V1 field: written only when set, so V1 payloads encode back unchanged.
+    ...(send.variant && { variant: send.variant }),
     username,
     userId: send.user?.[0] ?? null,
     permissions: send.permissions ?? null,
@@ -191,6 +195,13 @@ export function encodeTaskPayload({ send, preRun, allowConcurrency, username, in
   })
 }
 
+// Stored as `provider/model` plus `variant`, whichever form the flags used.
+function routineModel(flags: { model?: string; variant?: string }) {
+  const parsed = modelFlags(flags)
+  if (parsed instanceof Error) return parsed
+  return { model: parsed.model ? `${parsed.model.providerID}/${parsed.model.id}` : undefined, variant: parsed.variant ?? undefined }
+}
+
 function preview(prompt: string): string {
   const flat = prompt.replace(/\s+/g, ' ').trim()
   return flat.length <= 120 ? flat : `${flat.slice(0, 117)}...`
@@ -204,6 +215,7 @@ export type TaskEdit = {
   sendAt?: string
   agent?: string
   model?: string
+  variant?: string
   preRun?: string
   allowConcurrency?: boolean
   user?: string
@@ -227,6 +239,7 @@ export type TaskListItem = {
   threadId: string | null
   agent: string | null
   model: string | null
+  variant: string | null
   userId: string | null
   preRun: string | null
   allowConcurrency: boolean
@@ -256,6 +269,7 @@ export async function listTasks({ db, guildId = null, all = false }: { db: Kimak
       threadId: job?.send.threadId ?? null,
       agent: job?.send.agent ?? null,
       model: job?.send.model ?? null,
+      variant: job?.send.variant ?? null,
       userId: job?.send.user?.[0] ?? null,
       preRun: job?.preRun ?? null,
       allowConcurrency: job?.allowConcurrency ?? false,
@@ -315,6 +329,7 @@ async function execute(bot: Bot, row: TaskRow): Promise<Error | RunOutcome> {
     prompt: checked.prompt,
     agent: job.send.agent || undefined,
     model: job.send.model || undefined,
+    variant: job.send.variant || undefined,
     user: job.send.user?.length ? job.send.user : undefined,
     parentSessionId: job.send.parentSessionId || undefined,
     permissions: job.send.permissions?.length ? job.send.permissions : undefined,
@@ -412,7 +427,8 @@ export async function createTask(bot: Bot, { send: input, options }: { send: Sen
   if ((input.user?.length ?? 0) > 1) return new ConfigError({ reason: 'A routine takes one --user' })
   const user = userIdOf(input.user?.[0] ?? '')
   if (user instanceof Error) return user
-  if (input.model && !/^[^/]+\/.+$/.test(input.model)) return new ConfigError({ reason: 'Use --model provider/model' })
+  const model = routineModel(input)
+  if (model instanceof Error) return model
   const roots = bot.store.getState().roots
   const threadId = input.threadId ?? (input.sessionId ? threadOfSession(bot, input.sessionId) : null)
   if ((input.threadId || input.sessionId) && (!threadId || !roots[threadId])) {
@@ -440,7 +456,7 @@ export async function createTask(bot: Bot, { send: input, options }: { send: Sen
   // The encoder keeps only the fields of the target kind.
   const target = threadId ? { threadId } : { channelId: project.channel_id }
   const payload = encodeTaskPayload({
-    send: { ...input, ...target, user: user ? [user] : undefined },
+    send: { ...input, ...target, ...model, user: user ? [user] : undefined },
     preRun: options.preRun,
     allowConcurrency: options.allowConcurrency,
     username: null,
@@ -477,7 +493,8 @@ export async function editTask(bot: Bot, edit: TaskEdit) {
   if (job instanceof Error) return job
   const user = edit.user === undefined ? null : userIdOf(edit.user)
   if (user instanceof Error) return user
-  if (edit.model && !/^[^/]+\/.+$/.test(edit.model)) return new ConfigError({ reason: 'Use --model provider/model' })
+  const model = routineModel({ model: edit.model === undefined ? job.send.model : edit.model || undefined, variant: edit.variant || undefined })
+  if (model instanceof Error) return model
   const when = edit.sendAt === undefined ? null : parseSendAt({ value: edit.sendAt, now: bot.clock.now() })
   if (when instanceof Error) return when
   // Empty strings clear optional values, like V1.
@@ -488,7 +505,9 @@ export async function editTask(bot: Bot, edit: TaskEdit) {
       ...job.send,
       prompt,
       ...(edit.agent !== undefined && { agent: edit.agent || undefined }),
-      ...(edit.model !== undefined && { model: edit.model || undefined }),
+      model: model.model,
+      // A `#variant` suffix of --model replaces the stored variant; '' clears it.
+      variant: model.variant ?? (edit.variant === '' ? undefined : job.send.variant),
       ...(edit.user !== undefined && { user: user ? [user] : undefined }),
     },
     ...(edit.preRun !== undefined && { preRun: edit.preRun || null }),

@@ -14,7 +14,7 @@ import { Duration, Option, Schema } from 'effect'
 import { z } from 'zod'
 
 import { parseButton } from './agent-ui.ts'
-import { fetchConversation, isCoordinatorChannel, oc, parseModel, projectOf, type Bot } from './bot.ts'
+import { fetchConversation, isCoordinatorChannel, modelFlags, oc, projectOf, type Bot, type ModelChoice } from './bot.ts'
 import { credential, loginCli } from './commands/login-commands.ts'
 import { threadReaders } from './coordinator.ts'
 import { setChannelAgent, setChannelModel, setGlobalModel, setVerbosity } from './commands/preference-commands.ts'
@@ -76,7 +76,9 @@ const sendFields = {
   project: text('project').optional(),
   name: text('name').optional(),
   agent: text('agent').optional(),
+  // `provider/model` or `provider/model#variant`; `variant` alone keeps the model the session would use.
   model: text('model').optional(),
+  variant: text('variant').optional(),
   // One ID or several (`--user` is repeatable); every user is added to the thread, the first is the author.
   user: z.union([text('user').transform((id) => [id]), z.array(text('user'), { error: 'user must be a string or a list of strings' })]).optional(),
   cwd: text('cwd').optional(),
@@ -156,6 +158,14 @@ async function clearGlobalModel(bot: Bot) {
     .catch((cause) => new DbError({ operation: 'clear global model', cause }))
   if (result instanceof Error) return result
   return { cleared: true }
+}
+
+// `kimaki channel model provider/model[#variant] [--variant name]`.
+function savedModel(input: { model?: string; variant?: string }): ConfigError | ModelChoice {
+  const flags = modelFlags(input)
+  if (flags instanceof Error) return flags
+  if (!flags.model) return new ConfigError({ reason: 'Use provider/model' })
+  return { ...flags.model, variant: flags.variant }
 }
 
 const invalidChannelValue = 'Invalid channel action or value'
@@ -404,12 +414,13 @@ export const lockRoutes = {
       sendAt: z.string({ error: 'sendAt must be a string' }).trim().optional(),
       agent: z.string({ error: 'agent must be a string' }).trim().optional(),
       model: z.string({ error: 'model must be a string' }).trim().optional(),
+      variant: z.string({ error: 'variant must be a string' }).trim().optional(),
       preRun: z.string({ error: 'preRun must be a string' }).trim().optional(),
       user: z.string({ error: 'user must be a string' }).trim().optional(),
       allowConcurrency: z.boolean({ error: 'allowConcurrency must be boolean' }).optional(),
     }, { error: 'Expected a routine edit object' }).superRefine((edit, ctx) => {
       if (Object.entries(edit).every(([key, value]) => key === 'id' || value === undefined)) {
-        ctx.addIssue({ code: 'custom', message: 'Pass at least one of --prompt, --send-at, --agent, --model, --pre-run, --allow-concurrency, --user' })
+        ctx.addIssue({ code: 'custom', message: 'Pass at least one of --prompt, --send-at, --agent, --model, --variant, --pre-run, --allow-concurrency, --user' })
         return
       }
       if (edit.prompt === '') ctx.addIssue({ code: 'custom', message: '--prompt cannot be empty' })
@@ -513,9 +524,9 @@ export const lockRoutes = {
       const channelId = await projectChannel(bot, input)
       if (channelId instanceof Error) return channelId
       if (input.clear || !input.model) return clearChannel(bot, { channelId, table: 'model' })
-      const model = parseModel(input.model, input.variant)
-      if (!model) return new ConfigError({ reason: 'Use provider/model' })
-      const saved = await setChannelModel(bot, { channelId, model: { ...model, variant: input.variant ?? null } })
+      const model = savedModel(input)
+      if (model instanceof Error) return model
+      const saved = await setChannelModel(bot, { channelId, model })
       if (saved instanceof Error) return saved
       return { model }
     },
@@ -525,9 +536,9 @@ export const lockRoutes = {
       .refine((input) => input.clear === true || input.model !== undefined, { error: invalidChannelValue }),
     run: async (bot, input) => {
       if (input.clear || !input.model) return clearGlobalModel(bot)
-      const model = parseModel(input.model, input.variant)
-      if (!model) return new ConfigError({ reason: 'Use provider/model' })
-      const saved = await setGlobalModel(bot, { model: { ...model, variant: input.variant ?? null } })
+      const model = savedModel(input)
+      if (model instanceof Error) return model
+      const saved = await setGlobalModel(bot, { model })
       if (saved instanceof Error) return saved
       return { model }
     },

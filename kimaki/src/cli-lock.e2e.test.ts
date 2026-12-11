@@ -272,7 +272,8 @@ test('CLI help documents the supported P7 commands', async () => {
         -f, --file <path>               Attach a local file (repeatable)
         -n, --name <text>               Thread name
         --agent <name>                  Agent ID
-        --model <provider/model>        Model for the new session
+        --model <provider/model>        Model for the session; provider/model#variant also sets the thinking level
+        --variant <name>                Thinking level (variant) of the model, e.g. high. Alone it keeps the model the session would use
         -u, --user <id>                 Add this Discord user to the thread (repeatable)
         --cwd <path>                    Existing project subfolder or linked Git worktree
         --worktree [name]               Create a custom Git worktree (automatic name when omitted)
@@ -341,7 +342,8 @@ test('CLI help documents the supported P7 commands', async () => {
         --prompt <text>                 New prompt
         --send-at <when>                New schedule: UTC ISO date ending in Z, or cron (UTC)
         --agent <name>                  Agent for the scheduled session
-        --model <provider/model>        Model for the scheduled session
+        --model <provider/model>        Model for the scheduled session; provider/model#variant also sets the thinking level
+        --variant <name>                Thinking level (variant) of the model, e.g. high
         -u, --user <id>                 Discord user ID added to each run's thread
         --pre-run <command>             Command to run before each run
         --allow-concurrency <bool>      true | false

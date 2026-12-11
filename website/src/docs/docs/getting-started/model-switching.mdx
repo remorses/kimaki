@@ -120,4 +120,17 @@ kimaki channel model --global --clear
 kimaki channel agent --clear
 ```
 
-`kimaki send` takes `--model provider/model` and `--agent <name>` for one session.
+`kimaki send` takes `--model provider/model`, `--variant <name>` and `--agent <name>` for one session:
+
+```bash
+# the model the session would use anyway, with the high thinking level
+kimaki send --channel 1234567890 --prompt 'Review this migration' --variant high
+
+# another model and its thinking level; the same as --model openai/gpt-5.4 --variant xhigh
+kimaki send --channel 1234567890 --prompt 'Review this migration' --model 'openai/gpt-5.4#xhigh'
+
+# a follow-up: the session keeps the new thinking level for its later turns
+kimaki send --thread 1234567890 --prompt 'Try again, think harder' --variant max
+```
+
+An unknown variant fails with the list of variants the model has.

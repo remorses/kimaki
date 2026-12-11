@@ -231,15 +231,30 @@ export async function globalModel(bot: Bot): Promise<DbError | ModelChoice | nul
   return model ? { ...model, variant: row?.variant ?? null } : null
 }
 
+// `provider/model`, or OpenCode's `provider/model#variant` (Model.Ref.parse in
+// @opencode/schema). An explicit `variant` wins over the `#variant` suffix.
 export function parseModel(value: string | null | undefined, variant: string | null | undefined) {
   if (!value) return null
   const slash = value.indexOf('/')
   if (slash <= 0) return null
-  return {
-    providerID: value.slice(0, slash),
-    id: value.slice(slash + 1),
-    ...(variant && { variant }),
+  const hash = value.indexOf('#', slash + 1)
+  const providerID = value.slice(0, slash)
+  const id = value.slice(slash + 1, hash === -1 ? undefined : hash)
+  const suffix = hash === -1 ? undefined : value.slice(hash + 1)
+  if (!id || providerID.includes('#') || (suffix !== undefined && (!suffix || suffix.includes('#')))) return null
+  const selected = variant || suffix
+  return { providerID, id, ...(selected && { variant: selected }) }
+}
+
+// `--model provider/model[#variant]` and `--variant` of `kimaki send` and routines.
+// Either can come alone: a variant without a model applies to the model the session would use.
+export function modelFlags({ model, variant }: { model?: string; variant?: string }) {
+  const parsed = model ? parseModel(model, null) : null
+  if (model && !parsed) return new ConfigError({ reason: 'Use --model provider/model or provider/model#variant' })
+  if (parsed?.variant && variant && parsed.variant !== variant) {
+    return new ConfigError({ reason: `--model ${model} and --variant ${variant} name different variants. Pass only one.` })
   }
+  return { model: parsed && { providerID: parsed.providerID, id: parsed.id }, variant: variant || parsed?.variant || null }
 }
 
 // What a thread name and an echo show for an input.
