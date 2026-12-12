@@ -17,9 +17,8 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9.15.9
+      # version comes from packageManager in package.json
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v4
         with:

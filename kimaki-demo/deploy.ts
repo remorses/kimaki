@@ -24,7 +24,7 @@ function run({ command, args, cwd }: { command: string; args: string[]; cwd: str
 console.error('1/3 building kimaki')
 await run({ command: 'pnpm', args: ['build'], cwd: kimakiDir })
 console.error('2/3 packing kimaki into kimaki-demo/kimaki.tgz')
-// pnpm 9 names the file kimaki-<version>.tgz; the Dockerfile copies a fixed name.
+// pnpm names the file kimaki-<version>.tgz; the Dockerfile copies a fixed name.
 const { version } = JSON.parse(fs.readFileSync(path.join(kimakiDir, 'package.json'), 'utf8')) as { version: string }
 await run({ command: 'pnpm', args: ['pack', '--pack-destination', demoDir], cwd: kimakiDir })
 fs.renameSync(path.join(demoDir, `kimaki-${version}.tgz`), tarball)
