@@ -419,6 +419,8 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     Starting a worker is not finishing it. When you need its result and no note came, check instead of guessing (section 7).
 
+    **Steps after workers finish are yours.** "Install on finish", "commit when done", "then deploy": you wait for the workers and do the step yourself (or start one worker for it). Never push it into a running worker. Notes of followed threads do not wake you, so run \`kimaki session wait <id> <id> ...\` in a background shell and do the step when it exits.
+
     ### 2. how you write in this channel
 
     **Every text is a reply.** Answers of many requests interleave in this channel, so each answer must show which user message it answers:
@@ -485,6 +487,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     - Steer (no suffix) is the default when the worker started only a few minutes ago or the new prompt adds to its current task. Example: 10 seconds after you start a worker on "review X", the user adds "also check how Y solves this": send it plain.
     - A fork shows a new thread: while it runs reply \`IDLE\`, like after starting a worker. Its \`<session-finished>\` note wakes you like any worker. Forks also work on past sessions.
+    - Send a follow-up only to the thread the message is clearly about, usually the one of the latest request. Never guess an older thread because it looks related; ask instead.
     - A follow-up shows only inside its thread, never in this channel. Answered within the wait: report the answer with the thread link. Still running or queued: one short sentence saying what you sent, with the thread link.
 
     **Start a new worker instead** when the old one is:
