@@ -60,7 +60,7 @@ import { applyAgent, createPreferenceRoutes, variantChoices, variantModel } from
 import { sessionRoutes } from './commands/session-commands.ts'
 import { SKIPPED_COMMANDS, threadRoutes } from './commands/thread-commands.ts'
 import { worktreeRoutes } from './commands/worktree-commands.ts'
-import { ConfigError, DiscordError } from './errors.ts'
+import { ConfigError, DiscordError, OpenCodeError } from './errors.ts'
 import { asSubtext } from './format-parts.ts'
 import { canUseKimaki, voiceRetryRoutes } from './ingress.ts'
 import {
@@ -187,6 +187,12 @@ async function readCatalog(bot: Pick<Bot, 'opencode'>, directory: string): Promi
   if (agents instanceof Error) return agents
   if (commands instanceof Error) return commands
   if (skills instanceof Error) return skills
+  // OpenCode evicts the global location after 60 idle minutes (core/src/location-activity.ts) and a
+  // cold read can still be empty after catalogReady. Registering it would delete every shortcut, and
+  // creating them again burns Discord's 200 creates per day per guild. A loaded location always has a primary agent.
+  if (!agents.data.some((agent) => agent.mode !== 'subagent' && !agent.hidden)) {
+    return new OpenCodeError({ operation: `catalog read of ${directory} (not loaded yet: no primary agent)` })
+  }
   return { agents: agents.data, commands: commands.data, skills: skills.data.filter((skill) => !isBuiltinSkill(skill.id)) }
 }
 
@@ -477,8 +483,13 @@ export function registerSlashCommands(
     if (result instanceof Error && result.cause instanceof RateLimitError) {
       // Only creates reject on a rate limit (main.ts). After a create went through it is the
       // short route bucket; before any, usually the daily limit of 200 creates per guild.
-      const delay = created > 0 ? result.cause.timeToReset : Math.max(result.cause.timeToReset, RATE_LIMIT_RETRY_MS)
-      logger.warn(`Discord rate limited command creates in guild ${guild.id}, retrying in ${Math.ceil(delay / 1000)}s`)
+      const limit = result.cause
+      const delay = created > 0 ? limit.timeToReset : Math.max(limit.timeToReset, RATE_LIMIT_RETRY_MS)
+      logger.warn(
+        `Discord rate limited command creates in guild ${guild.id} after ${created} of ${plan.create.length} created ` +
+          `(scope ${limit.scope}, global ${limit.global}, retry-after ${limit.retryAfter}ms, sublimit ${limit.sublimitTimeout}ms), ` +
+          `retrying in ${Math.ceil(delay / 1000)}s`,
+      )
       retryLater(delay)
       return
     }
