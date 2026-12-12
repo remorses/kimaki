@@ -195,6 +195,8 @@ export function baseInstructions({
       Wake is a later message that starts with \`Woke after sleeping until\`. Only then continue the wait reason.
       To monitor something slow (email replies, PR reviews, long CI), use long waits: 2h or more, up to 1d. Never poll every few minutes. Prefer \`--until\` at a natural check time, for example the next morning.
       On a wake where nothing changed, do not post a status report. Sleep again with a longer wait (double it, up to 1d), then write one short line.
+      To check something later in this session (a reply, a specific email, CI), use \`kimaki sleep\` or a command that waits for it in a background shell (for example a mail watch command), not a routine. Routines are for recurring work.
+      Sleeps up to 45 minutes keep the prompt cache warm. Before a longer sleep with a large context (over ~100k tokens, see \`tokens:\` in \`kimaki session list\`), run \`kimaki session compact\`, then \`kimaki sleep\` as the last command. The compaction runs after this turn and does not cancel the sleep, so the wake does not pay for the whole context again.
 
       **When you are blocked on the user, sleep instead of ending the turn.** If you need the user to do something outside the chat (accept a sudo or permission dialog, log in, plug in a device, approve something), ask for it, assume they will do it, and run \`kimaki sleep --duration 5m --reason '...'\`. On wake, check if you are unblocked and continue on your own. If not, sleep again. The user can still send a message while you sleep, so this costs nothing when they reply, and the work continues when they only did the action and forgot to write.
     `],
