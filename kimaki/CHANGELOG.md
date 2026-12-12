@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.12.0
+
+1. **Pick the thinking level of a session with `kimaki send --variant`.** Use it alone to keep the model the session would use anyway, or with `--model`. OpenCode's `provider/model#variant` shorthand works too:
+
+   ```bash
+   # the channel's model, with the high thinking level
+   kimaki send --channel <channel-id> --prompt 'Review this migration' --variant high
+
+   # another model and its thinking level (same as --model openai/gpt-5.4 --variant xhigh)
+   kimaki send --channel <channel-id> --prompt 'Review this migration' --model 'openai/gpt-5.4#xhigh'
+
+   # a follow-up: the session keeps the new thinking level for its later turns
+   kimaki send --thread <thread-id> --prompt 'Try again, think harder' --variant max
+   ```
+
+   - Works for new sessions, follow-ups with `--thread` or `--session`, `. btw` forks (only the fork changes) and routines with `--send-at`. `kimaki routine edit <id> --variant <name>` changes it later, and `kimaki routine list` shows it.
+   - With `--agent`, the variant applies to the model that agent brings.
+   - An unknown variant fails before the prompt is sent, with the list of the model's variants: `` `openai/gpt-5.4` has no thinking level `max`. Available: `low`, `medium`, `high`, `xhigh` ``.
+   - `kimaki channel model provider/model#variant` also accepts the shorthand.
+
+   Fixes #270
+
+2. **Leave a worker thread and the coordinator reports its answers to you.** Kimaki used to remember only that it added you to a thread with `kimaki send --user`, so the coordinator stayed quiet about its answers even after you left it. Now Kimaki asks Discord whether you are still in the thread when each run ends. If you left, the coordinator wakes up and tells you the answer in the channel, with the thread link. `kimaki send --wait` and `kimaki session wait` print the same reminder after the answer.
+
+   The coordinator can also take you out of a thread when you ask it to follow a thread only through the channel:
+
+   ```bash
+   kimaki thread remove-user <thread_id> --user <user_id>
+   ```
+
+3. **Images uploaded together form one swipeable gallery.** `kimaki upload-to-discord a.png b.png c.png` put each image in its own Media Gallery, so in Discord you had to close one image and tap the next. Now consecutive images and videos share one gallery with one numbered label (`1. a.png · 2. b.png · 3. c.png`), and the Discord viewer swipes between them. Files that are not images still get their own label and card, in argument order.
+
+4. **Better coordinator and sleep habits.**
+
+   - The coordinator does steps that come after workers finish ("commit when done", "then deploy") itself, waiting with `kimaki session wait` in a background shell, instead of pushing them into a running worker. It sends a follow-up only to the thread a message is clearly about, and asks instead of guessing an older thread.
+   - Agents use `kimaki sleep` or a background watch command instead of a routine when they only need to check something later in the same session, like a reply or a specific email. Routines stay for recurring work.
+   - Before a sleep longer than 45 minutes with a large context (over about 100k tokens), agents run `kimaki session compact` first, then `kimaki sleep`. Shorter sleeps keep the prompt cache warm; longer ones let it expire, so without compaction the wake would write the whole context to the cache again.
+
+5. **Fixed missing `/<agent>-agent`, `/<cmd>-cmd` and `/<skill>-skill` commands**, and the endless `Discord rate limited command creates` warnings. OpenCode unloads the global config location after 60 idle minutes. The next catalog read could come back empty, and Kimaki then deleted every catalog shortcut from Discord. Creating them again used up Discord's limit of 200 command creates per day per guild, so the shortcuts never came back. Kimaki now skips a catalog with no primary agent and waits for the next catalog event. Missing commands come back as Discord's daily budget refills.
+
+6. **A thread whose OpenCode session no longer exists continues in a new session.** When OpenCode lost a session (its data folder was reset, for example a Docker or Fly container without a persistent volume, or the session was deleted), every message in that thread failed with `OpenCode read session directory failed: Session not found`. Now the next message starts a new session in the same thread and posts:
+
+   ```
+   -# Session ses_... no longer exists in OpenCode. Continuing in a new session.
+   ```
+
+   The new session gets the path of the old session's transcript (`<dataDir>/transcripts/<session id>.md`), so the agent can read the earlier messages when you refer to them.
+
+7. **A worker's completion note no longer races automatic compaction.** Kimaki keeps the coordinator warm while it delivers the note, so the report in the channel is not lost or delayed.
+
 ## 1.11.0
 
 1. **Coordinator answers are Discord replies to the message they answer.** In a coordinator channel the answers of many requests interleave: a worker report can arrive after you sent other messages. Now the model starts each answer with a tag on its own line, and Kimaki hides the tag and posts the text as a reply to that message:
