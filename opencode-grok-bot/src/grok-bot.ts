@@ -378,6 +378,22 @@ export async function interruptRun({ client, agentId, signal }: { client: GrokBo
   return result instanceof Error ? result : null
 }
 
+// Per-bot notification settings of GrokBotAgentClientState. `notifyOnUpdatesEnabled: false` is the
+// app's mute: no desktop notification and no dock badge for that bot (Chr and xZ in main-app.cjs).
+// `notificationsEnabled` has no desktop control; it is muted too in case push uses it.
+export type NotifySettings = { notificationsEnabled: boolean; notifyOnUpdatesEnabled: boolean }
+
+// The answer is the state after the change. ListGrokBotAgentStatuses lags a few seconds behind
+// writes, so an empty change is the way to read the current settings.
+export async function setClientState({ client, agentId, change, signal }: { client: GrokBotClient; agentId: string; change: Partial<NotifySettings> & { markRead?: boolean }; signal: AbortSignal }) {
+  const method = 'SetGrokBotAgentClientState'
+  const result = await client.call<{ state?: Partial<NotifySettings> }>({ method, body: { agentId, ...change }, signal })
+  if (result instanceof Error) return result
+  if (!result.state) return new GrokBotRequestError({ method, reason: 'the server returned no state' })
+  // Proto3 JSON leaves out false values.
+  return { notificationsEnabled: result.state.notificationsEnabled === true, notifyOnUpdatesEnabled: result.state.notifyOnUpdatesEnabled === true } satisfies NotifySettings
+}
+
 // Each row's body is the entry JSON the app renders; `seq` is the row's place in the chat.
 type TranscriptRow = { seq?: string; body?: string; bodyOmitted?: boolean }
 

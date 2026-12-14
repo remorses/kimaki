@@ -179,6 +179,10 @@ test(
     expect(first.outcome).toBe('succeeded')
     const firstText = first.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
     expect(firstText).toContain('PONG')
+    // The bot was muted during the turn; it ends with nothing unread and its notifications on again.
+    const clientState = await grok.call<{ state?: { unreadCount?: number; notifyOnUpdatesEnabled?: boolean } }>({ method: 'SetGrokBotAgentClientState', body: { agentId: botId }, signal: AbortSignal.timeout(30_000) })
+    if (clientState instanceof Error) throw clientState
+    expect({ unread: clientState.state?.unreadCount ?? 0, notify: clientState.state?.notifyOnUpdatesEnabled }).toEqual({ unread: 0, notify: true })
 
     const second = await turn(session.id, 'Use your shell tool to run `echo grok-e2e-$((40+2))` on your computer, then reply with its output.')
     expect(second.outcome).toBe('succeeded')

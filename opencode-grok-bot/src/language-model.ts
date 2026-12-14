@@ -2,16 +2,18 @@
 //
 // One OpenCode turn = one prompt to the bot:
 //
-//   doStream ──▶ baseline transcript tail ──▶ answer a pending card, or SendGrokBotUserMessage
+//   doStream ──▶ mute the bot in the app (createMuter) ──▶ baseline transcript tail
+//            ──▶ answer a pending card, or SendGrokBotUserMessage
 //            ──▶ transcript tail and live state every second ──▶ entries of our requestId, activity
 //            ──▶ stream parts ──▶ finish when lastTurnSettlement names our requestId
+//            ──▶ mark read, restore the bot's notification settings
 //
 // The bot keeps its own memory and history, so only the new user text is sent.
 // OpenCode's system prompt and tools are not used: the bot runs its own.
 
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Prompt, LanguageModelV3StreamPart, LanguageModelV3StreamResult } from '@ai-sdk/provider'
 import * as errore from 'errore'
-import { agentState, answerCard, downloadPath, GrokBotAbortError, GrokBotRequestError, interruptRun, sendMessage, transcriptTail, type GrokBotClient, type LiveState } from './grok-bot.ts'
+import { agentState, answerCard, downloadPath, GrokBotAbortError, GrokBotRequestError, interruptRun, sendMessage, setClientState, transcriptTail, type GrokBotClient, type LiveState, type NotifySettings } from './grok-bot.ts'
 import { cardAnswer, createActivityTracker, createTurnConverter, isFromUser, pendingCard, type Entry, type SavedPath } from './transcript.ts'
 
 export const PROVIDER_ID = 'grok-bot'
@@ -25,10 +27,16 @@ const POLL_INTERVAL_MS = 1_000
 const IDLE_CHECKS_TO_FINISH = 2
 // A bot that never reports activity or output still ends the turn after this.
 const NO_OUTPUT_TIMEOUT_MS = 120_000
+const MUTE_TIMEOUT_MS = 15_000
 
 export class GrokBotTurnError extends errore.createTaggedError({
   name: 'GrokBotTurnError',
   message: 'Grok Bot turn failed: $reason',
+}) {}
+
+export class GrokBotMuteError extends errore.createTaggedError({
+  name: 'GrokBotMuteError',
+  message: 'Plugin storage failed while saving the bot notification settings',
 }) {}
 
 // The user text OpenCode added since the bot's last answer.
@@ -68,13 +76,15 @@ function maxSeq(entries: Entry[]) {
 
 // `since` is the last transcript seq the session showed; entries the bot wrote after it (a
 // background task, a routine, a reply hours later) are shown before this turn's answer.
-// `seen` receives the new last seq when the turn ends.
+// `seen` receives the new last seq when the turn ends. `delivered` runs once the prompt or card
+// answer may have reached the bot.
 export async function runTurn({
   client,
   agentId,
   text,
   since,
   seen,
+  delivered = () => {},
   emit,
   signal,
 }: {
@@ -83,6 +93,7 @@ export async function runTurn({
   text: string
   since: number | null
   seen: (seq: number) => void
+  delivered?: () => void
   emit: (part: LanguageModelV3StreamPart) => void
   signal: AbortSignal
 }) {
@@ -152,6 +163,7 @@ export async function runTurn({
     await finish()
     return sent
   }
+  delivered()
 
   const started = Date.now()
   let idleChecks = 0
@@ -183,6 +195,82 @@ export async function runTurn({
   return null
 }
 
+// The user's own settings of bots muted by a running turn, in plugin storage, so a turn cut off by
+// an OpenCode exit is restored by the next one.
+export type MutedStore = {
+  get: (agentId: string) => Promise<NotifySettings | null>
+  set: (agentId: string, settings: NotifySettings) => Promise<void>
+  remove: (agentId: string) => Promise<void>
+}
+
+// Turns of one bot: how many run, whether one reached the bot, and the queue of its mute and
+// restore calls, so a restore never lands after the next mute.
+type BotMute = { turns: number; markRead: boolean; queue: Promise<unknown> }
+
+declare global {
+  // OpenCode sets the plugin up once per project folder, while plugin storage is shared, so the
+  // turn counts are shared by every setup in the process too.
+  var __kimakiGrokBotMutes: Map<string, BotMute> | undefined
+}
+
+// Turns sent from OpenCode must not notify the user in the Grok Bot app. Marking read when a reply
+// lands is too late: the app notifies as soon as its live roster shows the reply. So the bot is
+// muted while turns run; when the last one ends its messages are marked read and the settings restored.
+export function createMuter({ store }: { store: MutedStore }) {
+  const bots = (globalThis.__kimakiGrokBotMutes ??= new Map())
+  const botMute = (agentId: string) => {
+    const existing = bots.get(agentId)
+    if (existing) return existing
+    const created: BotMute = { turns: 0, markRead: false, queue: Promise.resolve() }
+    bots.set(agentId, created)
+    return created
+  }
+  // Storage failures become errors, so the queue never rejects.
+  const queue = <T>(bot: BotMute, task: () => Promise<T>) => {
+    const next = bot.queue.then(task).catch((cause) => new GrokBotMuteError({ cause }))
+    bot.queue = next
+    return next
+  }
+
+  const mute = ({ client, agentId }: { client: GrokBotClient; agentId: string }) => {
+    const bot = botMute(agentId)
+    bot.turns++
+    if (bot.turns > 1) return queue(bot, async () => null)
+    return queue(bot, async () => {
+      const saved = await store.get(agentId)
+      if (!saved) {
+        const current = await setClientState({ client, agentId, change: {}, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
+        if (current instanceof Error) return current
+        await store.set(agentId, current)
+      }
+      const muted = await setClientState({ client, agentId, change: { notificationsEnabled: false, notifyOnUpdatesEnabled: false }, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
+      return muted instanceof Error ? muted : null
+    })
+  }
+
+  // `sent`: the turn's prompt may have reached the bot, so its reply is marked read. A turn that
+  // failed before sending leaves the bot's other unread messages alone.
+  const unmute = ({ client, agentId, sent }: { client: GrokBotClient; agentId: string; sent: boolean }) => {
+    const bot = botMute(agentId)
+    bot.turns = Math.max(0, bot.turns - 1)
+    bot.markRead ||= sent
+    if (bot.turns > 0) return queue(bot, async () => null)
+    const markRead = bot.markRead
+    bot.markRead = false
+    return queue(bot, async () => {
+      const saved = await store.get(agentId)
+      const restored = await setClientState({ client, agentId, change: { markRead: markRead || undefined, ...saved }, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
+      if (restored instanceof Error) return restored
+      if (saved) await store.remove(agentId)
+      return null
+    })
+  }
+
+  return { mute, unmute }
+}
+
+export type Muter = ReturnType<typeof createMuter>
+
 const ZERO_USAGE = {
   inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
   outputTokens: { total: 0, text: 0, reasoning: 0 },
@@ -194,13 +282,20 @@ export class GrokBotLanguageModel implements LanguageModelV3 {
   readonly supportedUrls = {}
 
   // `modelId` is a bot slug (bots.ts); `resolveBot` turns it into the bot ID on every turn.
-  constructor(
-    readonly modelId: string,
-    readonly client: GrokBotClient,
-    readonly resolveBot: (input: { slug: string; signal: AbortSignal }) => Promise<string | Error>,
-    // Last transcript seq each session showed, per bot (plugin storage).
-    readonly cursor: { get: (key: string) => Promise<number | null>; set: (key: string, seq: number) => Promise<void> },
-  ) {}
+  readonly modelId: string
+  readonly client: GrokBotClient
+  readonly resolveBot: (input: { slug: string; signal: AbortSignal }) => Promise<string | Error>
+  // Last transcript seq each session showed, per bot (plugin storage).
+  readonly cursor: { get: (key: string) => Promise<number | null>; set: (key: string, seq: number) => Promise<void> }
+  readonly muter: Muter
+
+  constructor(input: Pick<GrokBotLanguageModel, 'modelId' | 'client' | 'resolveBot' | 'cursor' | 'muter'>) {
+    this.modelId = input.modelId
+    this.client = input.client
+    this.resolveBot = input.resolveBot
+    this.cursor = input.cursor
+    this.muter = input.muter
+  }
 
   async doGenerate(): Promise<never> {
     throw new Error('Grok Bot models only support streaming')
@@ -215,6 +310,7 @@ export class GrokBotLanguageModel implements LanguageModelV3 {
     const slug = this.modelId
     const resolveBot = this.resolveBot
     const cursor = this.cursor
+    const muter = this.muter
     const sessionID = options.headers?.[SESSION_HEADER]
     let closed = false
     const stream = new ReadableStream<LanguageModelV3StreamPart>({
@@ -247,7 +343,16 @@ export class GrokBotLanguageModel implements LanguageModelV3 {
           const seen = (seq: number) => {
             if (key) void cursor.set(key, seq).catch((cause) => console.warn('[grok-bot] could not save the transcript position', cause))
           }
-          return runTurn({ client, agentId, text, since, seen, emit, signal })
+          // A failed mute only costs a notification, so the turn still runs.
+          const muted = await muter.mute({ client, agentId })
+          if (muted instanceof Error) console.warn(`[grok-bot] could not mute the bot: ${muted.message}`)
+          let sent = false
+          try {
+            return await runTurn({ client, agentId, text, since, seen, delivered: () => (sent = true), emit, signal })
+          } finally {
+            const restored = await muter.unmute({ client, agentId, sent })
+            if (restored instanceof Error) console.warn(`[grok-bot] could not restore the bot notifications: ${restored.message}`)
+          }
         }
         void turn().then(finish, (cause) => finish(new GrokBotRequestError({ method: 'turn', reason: 'unexpected failure', cause })))
       },

@@ -5,6 +5,7 @@
 //   provider.transform  ──▶ models from listAgents of the active account (sourceConnection)
 //   aisdk "sdk" hook    ──▶ GrokBotLanguageModel for the account in `apiKey` (language-model.ts)
 //   each turn           ──▶ slug ▶ bot ID (aliases keep renamed slugs); unknown slugs create a bot
+//                       ──▶ bot muted in the app while it runs, settings kept in storage (createMuter)
 //   model.request hook  ──▶ marks the request kind, so only chat turns reach the bot
 //   title / compaction  ──▶ answered locally: the bot keeps its own history
 //
@@ -15,11 +16,11 @@ import { Credential, Integration, Model, Plugin, type Provider } from '@opencode
 import type { ConnectionInfo } from '@opencode/client'
 import { assignSlugs, resolveSlug, updateAliases, type Aliases, type Bot } from './bots.ts'
 import { createAgent, createGrokBotClient, jwtClaims, listAgents, pollLogin, readDesktopLogin, refreshLogin, startLogin, type GrokBotClient } from './grok-bot.ts'
-import { GrokBotLanguageModel, KIND_HEADER, PROVIDER_ID } from './language-model.ts'
+import { createMuter, GrokBotLanguageModel, KIND_HEADER, PROVIDER_ID } from './language-model.ts'
 
 export * from './bots.ts'
 export * from './grok-bot.ts'
-export { GrokBotLanguageModel, latestUserText, runTurn } from './language-model.ts'
+export { createMuter, GrokBotLanguageModel, latestUserText, runTurn, type MutedStore, type Muter } from './language-model.ts'
 export * from './transcript.ts'
 
 const PACKAGE = '@kimaki/plugin-grok-bot'
@@ -29,6 +30,7 @@ const DESKTOP_ACCOUNT = 'desktop'
 const STORAGE_KEY = 'inventory'
 const ALIASES_KEY = 'aliases'
 const CURSOR_PREFIX = 'seen/'
+const MUTED_PREFIX = 'muted/'
 const LIST_TIMEOUT_MS = 150_000
 // Bots have no token limit OpenCode can see; a large window keeps it from compacting.
 const CONTEXT_TOKENS = 1_000_000
@@ -138,6 +140,20 @@ export default Plugin.define({
       set: (key: string, seq: number) => ctx.storage.set(`${CURSOR_PREFIX}${key}`, seq),
     }
 
+    const muter = createMuter({
+      store: {
+        get: async (agentId) => {
+          const value = await ctx.storage.get(`${MUTED_PREFIX}${agentId}`)
+          if (!value || typeof value !== 'object' || !('notificationsEnabled' in value) || !('notifyOnUpdatesEnabled' in value)) return null
+          const { notificationsEnabled, notifyOnUpdatesEnabled } = value
+          if (typeof notificationsEnabled !== 'boolean' || typeof notifyOnUpdatesEnabled !== 'boolean') return null
+          return { notificationsEnabled, notifyOnUpdatesEnabled }
+        },
+        set: (agentId, settings) => ctx.storage.set(`${MUTED_PREFIX}${agentId}`, settings),
+        remove: (agentId) => ctx.storage.remove(`${MUTED_PREFIX}${agentId}`),
+      },
+    })
+
     // Two turns on a new slug must create one bot, not two.
     const creating = new Map<string, Promise<string | Error>>()
     const resolveBot = async ({ account, client, slug, signal }: { account: string; client: GrokBotClient; slug: string; signal: AbortSignal }) => {
@@ -237,7 +253,8 @@ export default Plugin.define({
         const apiKey = typeof event.options.apiKey === 'string' && event.options.apiKey ? event.options.apiKey : undefined
         const { account, client } = clientFor(apiKey)
         event.sdk = {
-          languageModel: (modelID: string) => new GrokBotLanguageModel(modelID, client, ({ slug, signal }) => resolveBot({ account, client, slug, signal }), cursor),
+          languageModel: (modelID: string) =>
+            new GrokBotLanguageModel({ modelId: modelID, client, resolveBot: ({ slug, signal }) => resolveBot({ account, client, slug, signal }), cursor, muter }),
         }
       },
       { providerID: PROVIDER_ID },

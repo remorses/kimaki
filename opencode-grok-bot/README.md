@@ -53,6 +53,7 @@ Checked with real turns against a Grok Bot account on OpenCode 2.2.5. Rows marke
 | Retry | **No** | Failed turns are never retried, so a prompt is never sent twice. |
 | Title | **Local** | The first line of the first user message. |
 | Usage and cost | **No** | Tokens and cost are always 0. |
+| Notifications in the Grok Bot app | **None** | The bot is muted while a turn runs, then its messages are marked read and its notification settings restored. A turn left no macOS notification and no dock badge with the app running. During the turn the app shows the bot as muted. Messages the bot sends after the turn notify as usual. Mobile push was not tested. |
 | Multiple accounts | **Yes** _(code)_ | Connect several accounts in `/connect`. Only the active account's bots are listed as models. |
 
 Other limits:
