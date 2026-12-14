@@ -277,8 +277,8 @@ export async function registerWarmup(ctx: Plugin.Context): Promise<() => void> {
 //                  compaction) or stale (new plugin code, edited file)? ─▶ append it before the prompt
 //
 // It lands at the tail: the cached prompt prefix stays warm. A turn with no user
-// prompt (a <session-finished> wake after compaction) gets the text on its last
-// user message for that request only, until the next prompt stores it.
+// prompt (a <session-finished> wake) or with a queued one gets the text on its last
+// user message for each request of that turn only, until the next steered prompt stores it.
 
 const ROLE_HEAD = '<system-reminder>\n<kimaki-coordinator>'
 const USER_HEAD = '<system-reminder>\n<kimaki-user-instructions>'
@@ -375,6 +375,9 @@ export async function registerReminders(ctx: Plugin.Context): Promise<void> {
   }
 
   await ctx.session.hook('prompt', async (event) => {
+    // OpenCode promotes one queued input per turn, and pending steers before it: a reminder stored
+    // next to a queued prompt would get a model turn of its own. shapeRequest adds it to the prompt's turn.
+    if (event.delivery === 'queue') return
     const reminders = await expected(event.sessionID)
     if (reminders.length === 0) return
     const history = await ctx.session.context({ sessionID: event.sessionID }).catch(() => null)

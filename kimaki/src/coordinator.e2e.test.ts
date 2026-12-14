@@ -11,6 +11,7 @@ import { send } from './prompt.ts'
 import { readSessionMarkdown } from './session-events.ts'
 import {
   TEST_USER_ID,
+  afterToolCall,
   isFooter,
   scriptedTurn,
   seedProjectChannel,
@@ -19,6 +20,7 @@ import {
   startTwin,
   tempDataDir,
   textParts,
+  toolParts,
   waitFor,
   waitForFooter,
   warmUp,
@@ -148,6 +150,17 @@ beforeAll(async () => {
           finalText: 'IDLE',
         }),
         { id: 'stale-wake', priority: 350, when: { latestUserTextIncludes: 'stale-wake-marker' }, then: { parts: textParts('Woke on the stale role text.') } },
+        // A worker whose <session-finished> note wakes the coordinator into a two-step run.
+        { id: 'role-worker', priority: 100, when: { latestUserTextIncludes: 'role-job-marker' }, then: { parts: textParts('Role job done role-job-answer.') } },
+        {
+          id: 'role-wake-tool',
+          priority: 380,
+          when: { latestUserTextIncludes: 'role-job-answer' },
+          then: { parts: toolParts({ toolCallId: 'call-role-wake', toolName: 'shell', input: { command: 'echo checked', description: 'Check the result', hasSideEffect: false } }) },
+        },
+        // Above the note matchers: the role text it gets quotes the note shapes.
+        { id: 'queued-role', priority: 390, when: { latestUserTextIncludes: 'queued-role-marker' }, then: { parts: textParts('Queued answer.') } },
+        { id: 'role-wake-final', priority: 381, when: afterToolCall({ marker: 'role-job-answer', toolCallId: 'call-role-wake' }), then: { parts: textParts('Role wake done.') } },
       ],
   })
   await seedProjectChannel({ dataDir, channelId: twin.channelId, guildId: twin.discord.guildId, directory: server.projectDirectory })
@@ -654,35 +667,80 @@ test('a btw in the coordinator channel answers there as a reply: no thread, neve
   expect(roles.map((text) => (text.includes('## worker of a coordinator') ? 'worker' : 'coordinator'))).toEqual(['coordinator', 'worker'])
 })
 
-test('a stale coordinator role text is replaced: on a wake for that request, then stored at the next prompt', async () => {
+// The role text an older Kimaki stored: after an update (new plugin code) it is the latest one in the history.
+const staleRole = (marker = '') => `<system-reminder>\n<kimaki-coordinator>\nold-role-v0 ${marker}\n</kimaki-coordinator>\n</system-reminder>`
+// How often the model saw the current role text after the stale one.
+const rolesAfterStale = (raw: string) => raw.slice(raw.lastIndexOf('old-role-v0')).split('## coordinator: you coordinate this channel').length - 1
+
+test('a changed role text reaches an existing coordinator: every request of a <session-finished> wake has it, the next prompt stores it once', async () => {
   const { discord, channelId } = twin
   const root = bot.store.getState().roots[channelId]!
   const client = await server.client()
   const current = (await roleTexts(root)).at(-1)!
   const footers = (await discord.channel(channelId).getMessages()).filter(isFooter).length
-  // Like a role text of older plugin code, as the latest one in the history, waking the session.
-  await client.session.synthetic({ sessionID: root, text: '<system-reminder>\n<kimaki-coordinator>\nold role text stale-wake-marker\n</kimaki-coordinator>\n</system-reminder>' })
+  // resume: false, so it waits in the inbox and reaches the history together with the wake note.
+  await client.session.synthetic({ sessionID: root, text: staleRole(), resume: false })
+  const started = await send(bot, { channelId, name: 'Role task', prompt: 'role-job-marker do it', parentSessionId: root, senderSessionId: root })
+  if (started instanceof Error) throw started
+  await waitForFooter({ discord, threadId: started.threadId })
   await waitForFooter({ discord, threadId: channelId, count: footers + 1 })
-  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Again hello-marker' })
+  const requests = server.model.requests.length
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'After the update hello-marker' })
   await waitForFooter({ discord, threadId: channelId, count: footers + 2 })
 
   const text = await discord.channel(channelId).text()
-  expect(text.slice(text.lastIndexOf('Session forked!')).replace(/<#\d+>/, '<#btw-thread>')).toMatchInlineSnapshot(`
-    "Session forked! Continue in <#btw-thread>
-    Woke on the stale role text.
+  expect(text.slice(text.lastIndexOf('Role wake done.'))).toMatchInlineSnapshot(`
+    "Role wake done.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
     --- from: user (tommy)
-    Again hello-marker
+    After the update hello-marker
     --- from: assistant (TestBot)
     Hello from the coordinator.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
-  // The wake request already had the current role text after the stale one.
-  const wake = server.model.requests.findLast((item) => item.latestUserText.includes('stale-wake-marker'))
-  expect(wake?.latestUserText).toMatch(/stale-wake-marker[\s\S]*## coordinator: you coordinate this channel/)
+  // Both steps of the wake run: the current role text once, at the same place, so the second step reads the first from the cache.
+  const wake = server.model.requests.filter((item) => item.latestUserText.startsWith('<session-finished') && item.latestUserText.includes('role-job-answer'))
+  expect(wake.map((item) => rolesAfterStale(item.raw))).toEqual([1, 1])
+  expect(wake[1]!.raw.startsWith(wake[0]!.raw.slice(0, -1))).toBe(true)
+  // A wake stores nothing: the next prompt does, once.
+  const prompted = server.model.requests.slice(requests).find((item) => item.latestUserText.includes('After the update'))
+  expect(rolesAfterStale(prompted!.raw)).toBe(1)
   const roles = await roleTexts(root)
   expect(roles.at(-1)).toBe(current)
-  expect(roles.at(-2)).toContain('stale-wake-marker')
+  expect(roles.at(-2)).toContain('old-role-v0')
+})
+
+test('a queued prompt after a role change carries the role text in its own turn, with no turn for the role text alone', async () => {
+  const { discord, channelId } = twin
+  const root = bot.store.getState().roots[channelId]!
+  const client = await server.client()
+  const current = (await roleTexts(root)).at(-1)!
+  const footers = (await discord.channel(channelId).getMessages()).filter(isFooter).length
+  // A stale role text as the latest one in the history: it wakes the session.
+  await client.session.synthetic({ sessionID: root, text: staleRole('stale-wake-marker') })
+  await waitForFooter({ discord, threadId: channelId, count: footers + 1 })
+  const requests = server.model.requests.length
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Queued queued-role-marker. queue' })
+  await waitForFooter({ discord, threadId: channelId, count: footers + 2 })
+
+  const text = await discord.channel(channelId).text()
+  expect(text.slice(text.lastIndexOf('Woke on the stale role text.'))).toMatchInlineSnapshot(`
+    "Woke on the stale role text.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    --- from: user (tommy)
+    Queued queued-role-marker. queue
+    --- from: assistant (TestBot)
+    Queued answer.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+  const queued = server.model.requests.slice(requests)
+  expect(queued.map((item) => item.latestUserText.split('\n')[0])).toEqual(['Queued queued-role-marker'])
+  expect(rolesAfterStale(queued[0]!.raw)).toBe(1)
+  expect((await roleTexts(root)).at(-1)).toContain('old-role-v0')
+  // The next steered prompt stores it.
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Steered hello-marker' })
+  await waitForFooter({ discord, threadId: channelId, count: footers + 3 })
+  expect((await roleTexts(root)).at(-1)).toBe(current)
 })
 
 test('the coordinator shows typing while a worker runs in the background', async () => {
