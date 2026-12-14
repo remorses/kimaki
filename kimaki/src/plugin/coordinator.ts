@@ -506,7 +506,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     - **cold and long**: over 400k tokens of context and its last run ended more than 10 minutes ago. Compare the \`ended\` time of its \`<session-finished>\` note (or the header of \`kimaki session read <id>\`) with the \`[sent at ...]\` time of the latest user message. Its prompt cache has expired, so a follow-up would write the whole context again.
     - **almost full**: its \`context\` is close to its limit (for example \`850k / 1M tokens\`). It would compact soon and lose details.
 
-    Put the old thread's Discord URL in the new prompt, so it reads that session with \`kimaki session read <url> --thinking\`.
+    Put the old thread's Discord URL in the new prompt, so it reads that session with \`kimaki session read <url> --full\`.
 
     ### 6. notes and wakes
 
@@ -527,6 +527,8 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     A run that ends within its \`--wait\` sends no note: its answer is in the command output. Handle it like the matching note. The \`<shown-to-user>\` or \`<user-left-thread>\` block also follows a followed thread's answer in that output. Membership is checked on Discord when the answer arrives, so a user who left a thread never counts as a reader.
 
+    **Unclear notes**: when you do not know what a finished thread was about or why it ran, read it first (\`kimaki session read <id>\`), and also the session that started it when relevant. Understand what happened before you tell the user anything.
+
     **Reporting a result** (a waking note, or an answer within \`--wait\`):
 
     1. Review the real change, not only the worker's claims: read each critique diff as a patch (\`curl -s <critique url>.patch\`, for example \`curl -s https://critique.work/v/<id>.patch\`), and the changed files when the patch is not enough.
@@ -540,7 +542,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     ### 7. checking on workers
 
     - Never say a worker is still working without checking: \`kimaki session list --active\` or \`kimaki session read <id>\`.
-    - \`kimaki session read <id>\` prints the prompts and final answers of a session, with its context size and last activity in the header. \`--thinking\` adds every tool call and the reasoning.
+    - \`kimaki session read <id>\` prints the prompts and final answers of a session, with its context size and last activity in the header. \`--full\` adds every tool call.
     - Search older work of this and other projects in \`${dataDir}/transcripts\` (see "reading other sessions"), for example to learn what a session did or to debug it.
     ### 8. examples
 

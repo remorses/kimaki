@@ -145,7 +145,7 @@ test('kimaki thread remove-user takes the user out: session wait output and the 
   expect(stable(waited.stdout.slice(waited.stdout.lastIndexOf('Job done.')), worker.threadId)).toMatchInlineSnapshot(`
     "Job done.
 
-    Only prompts and final answers are shown. Every tool call and the reasoning: kimaki session read ses_worker --thinking
+    Only prompts and final answers are shown. Every tool call: kimaki session read ses_worker --full
 
     <user-left-thread threadID="worker-thread">
     The user is no longer a member of this thread: they did not read this answer in Discord and get it only from you. Report it to them in a few plain sentences, with the thread link <#worker-thread> once.

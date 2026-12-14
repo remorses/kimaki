@@ -272,7 +272,7 @@ function renderAnswers({ session, messages, usage = '' }: { session: Pick<Sessio
   // A turn without an answer yet (running, or waiting on a question): show its tool calls.
   if (turn.length > 0 && !finalAnswer(turn)) blocks.push(...turn.map((message) => renderMessage(message, {})))
   else flush()
-  const more = `Only prompts and final answers are shown. Every tool call and the reasoning: kimaki session read ${session.id} --thinking`
+  const more = `Only prompts and final answers are shown. Every tool call: kimaki session read ${session.id} --full`
   return [title, ...blocks, more].join('\n\n')
 }
 
