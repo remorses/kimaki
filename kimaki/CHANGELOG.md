@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.13.0
+
+1. **`. btw` now answers in the same thread, as a reply. The old new-thread behavior is `. fork`.**
+
+   End a message with `. btw` (or run `/btw`) and Kimaki forks the session to answer that one question. The answer is a Discord reply to your message, in the same thread (or coordinator channel). The main session keeps running, is never interrupted and never sees it. No new thread is created.
+
+   ```
+   you:      why did you pick zod here? btw
+   kimaki:   ↳ reply to you: zod gives typed errors and ...      (the btw)
+   kimaki:   ... main session output continues ...
+   you:      ↳ reply to that answer: and valibot?
+   kimaki:   ↳ reply to you: valibot is smaller, but ...         (same btw)
+   you:      looks good, continue                                (main session)
+   ```
+
+   - **Reply to continue.** Use Discord's reply on any btw message (your question or an answer) and the prompt goes to that btw session, not the main one. A message that replies to nothing still goes to the main session. The binding is stored in SQLite, so it survives a bot restart.
+   - **Compact output.** A btw posts only its answer text as replies: no banner, no tool lines, no footer. A failure shows `✗ btw failed: ...`. Questions and permission requests of a btw show with the label `btw`.
+   - **`/abort`** stops the main run and every running btw of the thread.
+   - **CLI:** `kimaki send --thread <id> --prompt 'why? btw' --wait 60` prints the btw answer. `kimaki send --session <btw session ID>` continues a btw.
+
+   **`. fork`** is what `. btw` used to do: fork the whole context into a new `fork:` thread with your prompt, while the source keeps running. Voice messages can pick either route ("by the way" or "fork this").
+
+   ```
+   add a logout test. fork      ──▶  new thread "fork: add a logout test"
+   ```
+
+   `btw:` threads are no longer created. Use `. fork` where you used `. btw` before to get a thread.
+
+2. **Agents can ask questions with OpenCode's `question` tool again, but only in top-level sessions.** A thread's own session, a coordinator, a `. fork` thread, a btw or a resumed session can show questions as Discord dropdowns: single choice, multi-select, several questions in one form, and an "Other" answer typed in a modal. Subagents never get the tool, because nobody answers them in Discord. They report open questions to the session that started them.
+
+   ```
+   thread session (root)      ──▶ question tool ──▶ Discord dropdowns ──▶ answer
+     └─ subagent (child)      ──▶ no question tool
+   ```
+
+   Kimaki no longer sets a `question` rule on its sessions, so your OpenCode permission config decides. OpenCode's `build` and `plan` agents allow it. To turn it off, deny it in your config or per session with `kimaki send --permission question:deny`:
+
+   ```jsonc
+   // opencode.jsonc
+   { "permissions": [{ "action": "question", "resource": "*", "effect": "deny" }] }
+   ```
+
+   Before, every Kimaki session had the tool turned off and agents could only offer choices with `kimaki buttons`. Buttons are still the way to offer 1 to 3 next steps at the end of a turn. Sessions created by older Kimaki versions keep their old deny rule.
+
+3. **The coordinator reads a finished thread before it reports on it** when the `<session-finished>` note alone does not explain what the thread was about. It runs `kimaki session read <id>`, and also reads the session that started the thread when relevant, so it does not tell you something based on a guess.
+
+4. **A queued message after a Kimaki update or a `KIMAKI.md` edit no longer starts an extra model turn.** Before, the updated coordinator or worker instructions were queued as their own input, so the session answered them alone before your message. Now that turn gets the updated instructions directly, and the next normal message stores them in the session.
+
 ## 1.12.0
 
 1. **Pick the thinking level of a session with `kimaki send --variant`.** Use it alone to keep the model the session would use anyway, or with `--model`. OpenCode's `provider/model#variant` shorthand works too:

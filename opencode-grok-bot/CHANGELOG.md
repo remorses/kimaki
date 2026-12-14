@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+1. **Turns sent from OpenCode no longer notify you in the Grok Bot app.** The bot is muted while the turn runs, so the app shows no notification and no dock badge for it. When the turn ends, its messages are marked read and the bot's notification settings are restored:
+
+   ```
+   OpenCode turn ──▶ mute bot ──▶ prompt, reply ──▶ mark read ──▶ settings restored
+   ```
+
+   Messages the bot sends after the turn, like a background result, still notify as usual. A bot you muted yourself stays muted. If OpenCode quits during a turn, the next turn to that bot restores its settings.
+
 ## 0.1.0
 
 1. **First release: Grok Bot as an OpenCode V2 provider.** Every bot and group of the connected account is a model, so a session can talk to a bot like the Grok Bot app does.

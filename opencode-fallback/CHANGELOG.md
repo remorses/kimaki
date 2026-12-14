@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.3.1
+
+1. **Fall back when a "Sign in with ChatGPT" account reaches its usage limit.** OpenCode 2.3 reports this limit as a new error type, `provider.chatgpt-limit`, inside an HTTP 200 stream. The plugin did not know the type, so the session failed with `ChatGPT usage limit reached` and the account was never blocked.
+
+   Now these errors block the account and the session moves to the next account or model:
+
+   | OpenCode error | Block |
+   | --- | --- |
+   | `provider.chatgpt-limit`, ChatGPT workspace usage limit | quota, whole account |
+   | `provider.go-limit`, `provider.free-limit`, `provider.budget-limit` | quota, whole account |
+   | `provider.model-budget-limit` | quota, that model only |
+   | ChatGPT `subscription_sharing_invalid_user`, `user_not_eligible` | failed login |
+
+   A block now also covers other saved logins of the same user. If you signed in with ChatGPT twice, both credentials share one usage limit, so fallback no longer switches to the second copy of a limited account. When an error has no reset headers, OpenCode's `retryAfterMs` sets the block length.
+
+2. **Keep the session model when the provider has an outage.** A `503` or `529 Overloaded` response no longer switches the session to another model: OpenCode retries the same model with its normal backoff (about 10 attempts over 1.5 minutes).
+
+   Before, a single bare `HTTP 503` from Anthropic moved a Claude Opus session to `openai/gpt-6.1-sol` for the rest of the session, while the Claude account still had usage left:
+
+   ```
+   503 on opus ──▶ "overloaded" block for 30s ──▶ session switched to gpt-6.1-sol (permanent)
+   ```
+
+   Now only failures of the account itself switch: rate limits, usage limits (quota) and failed logins. Provider outages are temporary, but a model switch lasts for the whole session and drops its prompt cache.
+
+3. **Never switch to a saved login whose token refresh failed.** When every account was blocked, fallback picked the one that recovers first, and a dead login (blocked for a day) often won over an account at its weekly limit. It was then activated for every session, so all sessions failed with `Refresh token expired` until someone signed in again:
+
+   ```
+   account A at its weekly limit, idle account B dead ──▶ B activated, every session fails
+   ```
+
+   Now a dead login is skipped when choosing an account to wait for. The session waits for A, or, when only dead logins are left, fails with the normal error.
+
+   Fixes #262
+
 ## 0.3.0
 
 1. **Tells the agent when fallback moves its session to another model.** The new model gets a system note with the old model, the new model and the reason, starting with the retried request:
