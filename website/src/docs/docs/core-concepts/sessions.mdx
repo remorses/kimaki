@@ -33,7 +33,8 @@ Forking copies a session so you can explore without disturbing the original.
 
 - **`/fork`**: pick one of your earlier messages. The fork continues as if you had not sent that message.
 - **`/fork-subagent`**: pick a subagent session of this thread and continue it in its own thread.
-- **[`/btw`](../features/btw)**: fork the whole context into a `btw:` thread to answer a side question while the original keeps running.
+- **[`/btw`](../features/btw)**: fork the whole context to answer a side question in the same thread, as a reply, while the original keeps running. Reply to its answer to continue it.
+- **[`. fork`](../features/btw)**: fork the whole context into a new `fork:` thread with a prompt.
 
 The CLI equivalent is `kimaki session fork [id]`, with `--before <messageId>` to fork before a message.
 

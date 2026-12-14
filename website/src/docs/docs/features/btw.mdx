@@ -1,67 +1,88 @@
 ---
-title: btw (side questions)
-description: Fork the current context into a new thread to ask a clarifying question while the agent keeps working.
+title: btw and fork (side questions)
+description: Ask a side question that a fork answers in the same thread, or fork the session into a new thread, while the agent keeps working.
 icon: lucide:split
 ---
 
-**btw** forks the current session's full context into a **new thread** and answers a side question there. The running task in the original thread continues.
+**btw** forks the current session and answers a side question **in the same thread**, as a reply to your message. The running task continues and never sees it.
 
 ```
 why did you pick zod here? btw
+```
+
+**fork** does the same fork, but moves it to a **new thread** with its own task.
+
+```
+also add a logout test. fork
 ```
 
 ## The problem it solves
 
 The agent is in the middle of a long task and you want to ask "wait, why did you choose X?" A normal message in the thread [interrupts](../core-concepts/message-handling) the work. If you wait, you lose the moment.
 
-**btw** sends the question to its own thread. That thread has the same context but runs independently.
+**btw** gives the question to a copy of the session. The copy has the same context, answers right away, and the original run keeps going.
 
 ```diagram
-  thread: build ──────────────────────▶ keeps working
-       │
-       │ "why pick? btw"
-       ▼
-  thread: btw: why pick? ──▶ answers in parallel
+  thread ─────────────────────────────────────────────────────────▶ main session keeps working
+     │
+     ├─▶ you: "why pick zod? btw"
+     │      └─▶ reply: "zod gives typed errors..."               (btw session)
+     │
+     ├─▶ you, replying to that answer: "and valibot?"
+     │      └─▶ reply: "valibot is smaller..."                   (same btw session)
+     │
+     └─▶ you: "add a test. fork" ──▶ new thread "fork: add a test"
 ```
 
 ## Using btw
 
 There are two triggers with the same result:
 
-- **`/btw prompt:<question>`**: fork and ask the question.
 - **`btw` suffix**: end a message with punctuation plus `btw`, for example `why this approach? btw`. Supported forms are `. btw`, `! btw`, `? btw`, `, btw`, a trailing `btw.`, or `btw` on its own last line.
+- **`/btw prompt:<question>`**: the same, with an optional `agent` for the fork.
 
-The suffix **needs punctuation or a newline** before it. `btw fix this` at the start of a message is a normal message.
+The suffix **needs punctuation or a newline** before it. `btw fix this` at the start of a message is a normal message. `btw queue` or `btw q` at the end also runs at once: a btw never waits.
 
-`btw queue` or `btw q` at the end (for example `check the logs. btw queue`) also forks at once. A queued fork is not supported.
+The answer is a **Discord reply** to your question. It has no banner, no tool lines and no footer, so it reads apart from the main session's output in the same thread.
 
-btw only works in a session thread. In a project channel there is nothing to fork, so the message starts a normal new session.
+### Continue a btw
 
-From the CLI, use `kimaki send --thread <id> --prompt 'why this approach? btw'` or `kimaki session btw <text>`.
+**Reply** to any message of a btw (your question or one of its answers) with Discord's reply feature. The reply goes to that btw session, not to the main one, and its answer replies to your new message. A message that replies to nothing still goes to the main session.
 
-## What happens
+This works after a bot restart too: Kimaki stores which messages belong to which btw.
 
-1. Kimaki **forks the whole session** with OpenCode. The fork keeps the history, agent, model and instructions.
-2. It creates a thread named `btw: <your question>` and adds you to it.
-3. The first message in the new thread is a small subtext note, `Reusing context from #original-thread`, followed by your question as `» your-name: question`.
-4. It **sends your question at once**, so the fork starts to answer.
-5. Where you asked, Kimaki replies `Session forked! Continue in #btw-thread`.
+From the CLI, use `kimaki send --thread <id> --prompt 'why this approach? btw'` or `kimaki session btw <text>`. `kimaki send --session <btw session ID>` continues a btw.
 
-The forked session gets an instruction to only answer your question. It does not continue the original task.
+## Using fork
 
-Attachments on a suffix message go to the fork with the question.
+End a message with `. fork` (or `fork` on its own last line). Kimaki:
+
+1. **Forks the whole session** with OpenCode. The fork keeps the history, agent, model and instructions.
+2. Creates a thread named `fork: <your prompt>` and adds you to it.
+3. Posts `Reusing context from #original-thread` and your prompt there, then **sends the prompt at once**.
+4. Replies `Session forked! Continue in #fork-thread` where you asked.
+
+The fork gets an instruction to only do what your prompt asks, not to continue the original task. Use it for related parallel work that needs the same context.
+
+## What both share
+
+- Both **reuse the prompt cache** of the source session, so the first answer is fast.
+- Both only work where a session exists: in a session thread or a [coordinator](./coordinator) channel. In a project channel without a session there is nothing to fork, so the message starts a normal new session.
+- Attachments on the message go to the fork with the question.
+- A reply to a btw answer with `. btw` or `. fork` forks that btw, not the main session.
 
 <Aside>
 <Note>
-The original thread is not paused or interrupted. Its pending questions and permission requests stay open.
+The original session is not paused or interrupted. Its pending questions and permission requests stay open. `/abort` stops the main run and every running btw of the thread.
 </Note>
 </Aside>
 
 ## btw vs fork vs queue
 
-| Want to...                                          | Use                              |
-| --------------------------------------------------- | -------------------------------- |
-| Ask a side question in parallel, keep the run going | **btw**                          |
-| Continue from a specific earlier message            | [`/fork`](../reference/commands) |
-| Add a follow-up for after the run finishes          | [the queue](../features/queue)   |
-| Redirect the agent right now                        | a normal message                 |
+| Want to...                                            | Use                              |
+| ----------------------------------------------------- | -------------------------------- |
+| Ask a quick side question here, keep the run going    | **btw**                          |
+| Start related parallel work in its own thread         | **fork**                         |
+| Continue from a specific earlier message              | [`/fork`](../reference/commands) |
+| Add a follow-up for after the run finishes            | [the queue](../features/queue)   |
+| Redirect the agent right now                          | a normal message                 |

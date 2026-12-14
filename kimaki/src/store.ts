@@ -12,8 +12,11 @@ import type { ThreadView } from './thread-reducer.ts'
 export type State = {
   // threadId -> root session, from thread_sessions (SQLite) and new bindings.
   roots: Readonly<Record<string, string>>
-  // sessionId (roots and their subagent children) -> threadId, for routing.
+  // sessionId (roots, btws and their subagent children) -> threadId, for routing.
   sessionThreads: Readonly<Record<string, string>>
+  // btw sessionId -> the thread (or coordinator channel) it answers in, from btw_sessions (SQLite).
+  // Kept when the thread is unbound, so a rebound thread still routes its btws.
+  btws: Readonly<Record<string, string>>
   // threadId -> view, created at bind or when a thread of an earlier run gets its first event.
   threads: Readonly<Record<string, ThreadView>>
   // channelId -> verbosity, from channel_verbosity (SQLite). Missing: the default.
@@ -23,7 +26,7 @@ export type State = {
 }
 
 export function createBotStore() {
-  return createStore<State>(() => ({ roots: {}, sessionThreads: {}, threads: {}, verbosity: {}, coordinator: {} }))
+  return createStore<State>(() => ({ roots: {}, sessionThreads: {}, btws: {}, threads: {}, verbosity: {}, coordinator: {} }))
 }
 
 export type BotStore = ReturnType<typeof createBotStore>

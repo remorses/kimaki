@@ -51,6 +51,8 @@ type Held = { events: ThreadEvent[]; loading: boolean; failures: number }
 
 type ThreadSnapshot = { threadId: string; event: Extract<KimakiEvent, { type: 'kimaki.snapshot' }> }
 
+type ChildLink = { sessionId: string; agent: string; parentId: string }
+
 function hold(map: Map<string, Held>, key: string, event: ThreadEvent): Held {
   const entry = map.get(key) ?? { events: [], loading: false, failures: 0 }
   map.set(key, entry)
@@ -173,18 +175,29 @@ export function createEventLoop({
     }
   }
 
+  // The thread's root session or one of its btws: a conversation of its own, not a subagent.
+  function isTopSession(threadId: string, sessionId: string): boolean {
+    const { roots, btws } = store.getState()
+    return roots[threadId] === sessionId || btws[sessionId] === threadId
+  }
+
+  // btw sessions bound to a thread, for a new view of it.
+  function btwsOf(threadId: string): string[] {
+    return Object.entries(store.getState().btws).flatMap(([sessionId, thread]) => (thread === threadId ? [sessionId] : []))
+  }
+
   // Every event of a thread enters here exactly once.
   function deliver(threadId: string, event: ThreadEvent) {
     logRun(threadId, event)
     recorder.record(threadId, event)
     if (!isKimakiEvent(event)) analytics.observe(event, store.getState().roots[threadId] === eventSessionId(event))
     // Interrupted runs are skipped: a new message or /abort caused them.
-    if ((event.type === 'session.execution.succeeded' || event.type === 'session.execution.failed') && store.getState().roots[threadId] === event.data.sessionID) {
+    if ((event.type === 'session.execution.succeeded' || event.type === 'session.execution.failed') && isTopSession(threadId, event.data.sessionID)) {
       onRunEnded({ threadId, sessionId: event.data.sessionID, error: event.type === 'session.execution.failed' ? event.data.error.message : null })
     }
     if (
       (event.type === 'session.execution.succeeded' || event.type === 'session.execution.failed' || event.type === 'session.execution.interrupted') &&
-      store.getState().roots[threadId] === event.data.sessionID
+      isTopSession(threadId, event.data.sessionID)
     ) {
       onTranscriptDue(event.data.sessionID)
     }
@@ -232,7 +245,7 @@ export function createEventLoop({
       return
     }
     if (!store.getState().threads[threadId]) {
-      const view = emptyView({ sessionId, channelId: loaded.channelId, directory: loaded.directory, isNew: false, coordinator: threadId === loaded.channelId })
+      const view = emptyView({ sessionId, channelId: loaded.channelId, directory: loaded.directory, isNew: false, coordinator: threadId === loaded.channelId, btws: btwsOf(threadId) })
       commit({ threadId, update: (current) => ({ threads: { ...current.threads, [threadId]: view } }) })
     }
     for (const event of entry.events) fold(threadId, event)
@@ -248,14 +261,14 @@ export function createEventLoop({
     client: OpenCodeClient
     sessionId: string
     signal?: AbortSignal
-  }): Promise<OpenCodeError | null | { threadId: string; chain: Array<{ sessionId: string; agent: string }> }> {
-    const chain: Array<{ sessionId: string; agent: string }> = []
+  }): Promise<OpenCodeError | null | { threadId: string; chain: ChildLink[] }> {
+    const chain: ChildLink[] = []
     let current = sessionId
     for (let depth = 0; depth < 8; depth++) {
       const info = await client.session.get({ sessionID: current }, { signal }).catch((e) => new OpenCodeError({ operation: 'session.get', cause: e }))
       if (info instanceof Error) return info
       if (!info.parentID) return null
-      chain.unshift({ sessionId: current, agent: info.agent ?? 'subagent' })
+      chain.unshift({ sessionId: current, agent: info.agent ?? 'subagent', parentId: info.parentID })
       const threadId = store.getState().sessionThreads[info.parentID]
       if (threadId) return { threadId, chain }
       current = info.parentID
@@ -263,10 +276,10 @@ export function createEventLoop({
     return null
   }
 
-  function adoptChain({ threadId, chain }: { threadId: string; chain: Array<{ sessionId: string; agent: string }> }) {
+  function adoptChain({ threadId, chain }: { threadId: string; chain: readonly ChildLink[] }) {
     for (const link of chain) {
       store.setState((current) => ({ sessionThreads: { ...current.sessionThreads, [link.sessionId]: threadId } }))
-      deliver(threadId, { type: 'kimaki.child', sessionId: link.sessionId, agent: link.agent })
+      deliver(threadId, { type: 'kimaki.child', ...link })
     }
   }
 
@@ -381,17 +394,20 @@ export function createEventLoop({
     // Bindings, channel verbosity and coordinator mode from SQLite. Several bindings can share a
     // session after V1 /resume; the most recently updated one wins.
     async load(): Promise<DbError | void> {
-      const [rows, verbosity, coordinator] = await Promise.all([
+      const [rows, btws, verbosity, coordinator] = await Promise.all([
         db.query.thread_sessions.findMany({ orderBy: { updated_at: 'asc' } }).catch((e) => new DbError({ operation: 'read thread_sessions', cause: e })),
+        db.query.btw_sessions.findMany().catch((e) => new DbError({ operation: 'read btw_sessions', cause: e })),
         db.query.channel_verbosity.findMany().catch((e) => new DbError({ operation: 'read channel_verbosity', cause: e })),
         db.query.channel_coordinator.findMany().catch((e) => new DbError({ operation: 'read channel_coordinator', cause: e })),
       ])
       if (rows instanceof Error) return rows
+      if (btws instanceof Error) return btws
       if (verbosity instanceof Error) return verbosity
       if (coordinator instanceof Error) return coordinator
       store.setState({
         roots: Object.fromEntries(rows.map((row) => [row.thread_id, row.session_id])),
-        sessionThreads: Object.fromEntries(rows.map((row) => [row.session_id, row.thread_id])),
+        btws: Object.fromEntries(btws.map((row) => [row.session_id, row.thread_id])),
+        sessionThreads: Object.fromEntries([...btws, ...rows].map((row) => [row.session_id, row.thread_id])),
         verbosity: Object.fromEntries(verbosity.map((row) => [row.channel_id, verbosityFromV1(row.verbosity)])),
         coordinator: Object.fromEntries(coordinator.map((row) => [row.channel_id, row.enabled === 1])),
       })
@@ -418,18 +434,31 @@ export function createEventLoop({
     }): Promise<void> {
       ignoredSessions.delete(sessionId)
       coldThreads.delete(threadId)
+      const btws = btwsOf(threadId)
       commit({
         threadId,
         update: (current) => ({
           roots: { ...current.roots, [threadId]: sessionId },
-          sessionThreads: { ...current.sessionThreads, [sessionId]: threadId },
-          threads: { ...current.threads, [threadId]: emptyView({ sessionId, channelId, directory, isNew, coordinator: threadId === channelId }) },
+          // A rebound thread (a gone session replaced) keeps routing its btws.
+          sessionThreads: { ...current.sessionThreads, ...Object.fromEntries(btws.map((id) => [id, threadId])), [sessionId]: threadId },
+          threads: { ...current.threads, [threadId]: emptyView({ sessionId, channelId, directory, isNew, coordinator: threadId === channelId, btws }) },
         }),
       })
       // Same synchronous turn as the routing change: no live event can come first.
       for (const event of first) deliver(threadId, event)
       // Before the first prompt, so its footer can show the context percent.
       await loadModels(directory)
+    },
+
+    // A btw session answers in this thread (sessions.ts): before its first prompt, and again
+    // before a follow-up, which also reaches a btw that a rebind or a cold view lost.
+    bindBtw({ threadId, sessionId }: { threadId: string; sessionId: string }): void {
+      ignoredSessions.delete(sessionId)
+      store.setState((current) => ({
+        btws: { ...current.btws, [sessionId]: threadId },
+        sessionThreads: { ...current.sessionThreads, [sessionId]: threadId },
+      }))
+      deliver(threadId, { type: 'kimaki.btw', sessionId })
     },
 
     // A thread loses its session (`/resume` moved the session to a new thread).

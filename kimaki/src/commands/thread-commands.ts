@@ -34,7 +34,7 @@ import { abort, clearQueue, dispatch, redo, undo } from '../prompt.ts'
 import { formatCleared } from '../queue.ts'
 import type { Route } from '../routes.ts'
 import { formatDuration, type Message } from '../session-events.ts'
-import { endCoordinator, forkBtw, primaryAgents } from '../sessions.ts'
+import { askBtw, endCoordinator, primaryAgents } from '../sessions.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -166,13 +166,15 @@ async function clearQueueCommand(bot: Bot, interaction: ChatInputCommandInteract
   await interaction.editReply({ content: formatCleared({ status, texts: result.cleared }), allowedMentions: { parse: [] } })
 }
 
-async function btwCommand(bot: Bot, interaction: ChatInputCommandInteraction, { conversation }: SessionTarget) {
+// The echo reply holds the question: the btw answers it with Discord replies, like a `. btw` message.
+async function btwCommand(bot: Bot, interaction: ChatInputCommandInteraction, { conversation, sessionId }: SessionTarget) {
   const text = interaction.options.getString('prompt', true).trim()
   const agent = interaction.options.getString('agent')?.trim() || undefined
-  await interaction.deferReply()
-  const result = await forkBtw(bot, { source: conversation, text, author: authorOf(interaction), messageId: interaction.id, agent })
+  const author = authorOf(interaction)
+  const reply = await replyWithEcho(interaction, { author, text })
+  if (reply instanceof Error) return replyError(interaction, reply)
+  const result = await askBtw(bot, { source: conversation, sessionId, text, author, messageId: reply.id, agent })
   if (result instanceof Error) return replyError(interaction, result)
-  await interaction.editReply({ content: asSubtext(`Session forked! Continue in <#${result.threadId}>`) })
 }
 
 async function btwAgentChoices(bot: Bot, interaction: AutocompleteInteraction) {
@@ -341,12 +343,12 @@ export const threadRoutes: InteractionRoutes = {
     btw: {
       definition: new SlashCommandBuilder()
         .setName('btw')
-        .setDescription('Ask something without polluting or blocking the current session')
+        .setDescription('Ask a side question: a fork answers here as a reply, the current run continues')
         .addStringOption((option) =>
-          option.setName('prompt').setDescription('The message to send in the forked session').setRequired(true),
+          option.setName('prompt').setDescription('The question for the fork').setRequired(true),
         )
         .addStringOption((option) =>
-          option.setName('agent').setDescription('Agent for the forked session (default: the current one)').setAutocomplete(true),
+          option.setName('agent').setDescription('Agent for the fork (default: the current one)').setAutocomplete(true),
         ),
       run: inThread(btwCommand),
       autocomplete: btwAgentChoices,

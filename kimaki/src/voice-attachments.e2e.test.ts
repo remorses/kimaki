@@ -1,7 +1,7 @@
 // Phase 5: attachments and voice messages. Attachments are saved locally and
 // sent as file:// URIs; OpenCode reads them into the prompt. Voice messages
 // are transcribed by Gemini (a local fake here, same HTTP API) with a tool
-// call that also picks the route: steer, queue, btw or new-session.
+// call that also picks the route: steer, queue, btw, fork or new-session.
 
 import fs from 'node:fs'
 import type { DeterministicMatcher } from 'opencode-deterministic-provider'
@@ -48,7 +48,7 @@ const matchers: DeterministicMatcher[] = [
   },
   reply('voice-steer', 'voice steer ok'),
   reply('voice-queue', 'voice queue ok'),
-  reply('voice-btw', 'voice btw ok'),
+  reply('voice-fork', 'voice fork ok'),
   reply('voice-new', 'voice new session ok'),
   reply('voice-plan', 'voice plan ok'),
   reply('order-start', 'order start ok'),
@@ -267,7 +267,7 @@ test('uploaded audio files with odd Discord media types are transcribed', async 
   `)
 })
 
-test('voice in a busy thread: queue waits, btw forks, new-session starts a thread', async () => {
+test('voice in a busy thread: queue waits, fork forks, new-session starts a thread', async () => {
   const before = gemini.requests.length
   const thread = await newThread(() =>
     twin.discord.channel(twin.channelId).user(TEST_USER_ID).sendMessage({ content: 'Long work slow-marker' }),
@@ -277,8 +277,8 @@ test('voice in a busy thread: queue waits, btw forks, new-session starts a threa
   await user.sendVoiceMessage({ url: voiceUrl({ transcription: 'Afterwards voice-queue', route: 'queue' }) })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
 
-  const btw = await newThread(() => user.sendVoiceMessage({ url: voiceUrl({ transcription: 'Side voice-btw', route: 'btw' }) }))
-  await waitForFooter({ discord: twin.discord, threadId: btw.id })
+  const fork = await newThread(() => user.sendVoiceMessage({ url: voiceUrl({ transcription: 'Side voice-fork', route: 'fork' }) }))
+  await waitForFooter({ discord: twin.discord, threadId: fork.id })
   const fresh = await newThread(() =>
     user.sendVoiceMessage({ url: voiceUrl({ transcription: 'Fresh start voice-new', route: 'new-session' }) }),
   )
@@ -303,7 +303,7 @@ test('voice in a busy thread: queue waits, btw forks, new-session starts a threa
     [attachment: voice-message.ogg]
     --- from: assistant (TestBot)
     [reply to tommy: ]
-    -# » **tommy:** Side voice-btw
+    -# » **tommy:** Side voice-fork
     [reply to tommy: ]
     -# Session forked! Continue in <#THREAD>
     --- from: user (tommy)
@@ -320,17 +320,17 @@ test('voice in a busy thread: queue waits, btw forks, new-session starts a threa
     voice queue ok
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
-  expect([btw.name, fresh.name]).toMatchInlineSnapshot(`
+  expect([fork.name, fresh.name]).toMatchInlineSnapshot(`
     [
-      "btw: Side voice-btw",
+      "fork: Side voice-fork",
       "Fresh start voice-new",
     ]
   `)
-  expect(hide(await twin.discord.thread(btw.id).text())).toMatchInlineSnapshot(`
+  expect(hide(await twin.discord.thread(fork.id).text())).toMatchInlineSnapshot(`
     "--- from: assistant (TestBot)
     -# Reusing context from <#THREAD>
-    -# » **tommy:** Side voice-btw
-    voice btw ok
+    -# » **tommy:** Side voice-fork
+    voice fork ok
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
   expect(hide(await twin.discord.thread(fresh.id).text())).toMatchInlineSnapshot(`
@@ -340,25 +340,28 @@ test('voice in a busy thread: queue waits, btw forks, new-session starts a threa
     voice new session ok
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
-  // The transcription request offers btw and queue only inside a session thread.
+  // The transcription request offers btw, fork and queue only inside a session thread.
   expect(gemini.requests.slice(before).map((request) => request.routes)).toMatchInlineSnapshot(`
     [
       [
         "steer",
         "queue",
         "btw",
+        "fork",
         "new-session",
       ],
       [
         "steer",
         "queue",
         "btw",
+        "fork",
         "new-session",
       ],
       [
         "steer",
         "queue",
         "btw",
+        "fork",
         "new-session",
       ],
     ]

@@ -23,6 +23,9 @@ test('suffixes, shell and commands', () => {
     'what is this. btw q',
     'btw fix this',
     'hello btw',
+    'add a logout test. fork',
+    'add a logout test\nFork.',
+    'fork this repo',
     '!pnpm test',
     '!',
     '/review the auth module',
@@ -55,6 +58,15 @@ test('suffixes, shell and commands', () => {
         "kind": "command",
         "name": "review",
         "queue": true,
+      },
+      "add a logout test
+    Fork.": {
+        "kind": "fork",
+        "text": "add a logout test",
+      },
+      "add a logout test. fork": {
+        "kind": "fork",
+        "text": "add a logout test",
       },
       "btw fix this": {
         "kind": "steer",
@@ -89,6 +101,10 @@ test('suffixes, shell and commands', () => {
       "fix the test. queue": {
         "kind": "queue",
         "text": "fix the test",
+      },
+      "fork this repo": {
+        "kind": "steer",
+        "text": "fork this repo",
       },
       "hello btw": {
         "kind": "steer",

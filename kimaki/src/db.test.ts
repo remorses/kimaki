@@ -88,6 +88,8 @@ test('fresh install gets kimaki.db with the kimaki tables; subcommands never cre
       "bot_api_keys",
       "bot_settings",
       "bot_tokens",
+      "btw_messages",
+      "btw_sessions",
       "channel_agents",
       "channel_coordinator",
       "channel_directories",

@@ -280,14 +280,14 @@ test('a worker started with --parent-session gets a thread and wakes the coordin
   `)
 })
 
-test('a btw fork of a worker sent with --parent-session wakes the coordinator when done', async () => {
+test('a fork of a worker sent with --parent-session wakes the coordinator when done', async () => {
   const { discord, channelId } = twin
   const root = bot.store.getState().roots[channelId]!
   const worker = (await discord.channel(channelId).getThreads()).find((candidate) => candidate.name === 'Worker task')
   if (!worker) throw new Error('no Worker task thread')
   const footers = (await discord.channel(channelId).getMessages()).filter(isFooter).length
-  // What the coordinator runs: kimaki send --thread <worker> --prompt '... btw' --parent-session <coordinator>
-  const forked = await send(bot, { threadId: worker.id, prompt: 'fork-marker related job. btw', parentSessionId: root, senderSessionId: root })
+  // What the coordinator runs: kimaki send --thread <worker> --prompt '... fork' --parent-session <coordinator>
+  const forked = await send(bot, { threadId: worker.id, prompt: 'fork-marker related job. fork', parentSessionId: root, senderSessionId: root })
   if (forked instanceof Error) throw forked
   await waitForFooter({ discord, threadId: forked.threadId })
   await waitForFooter({ discord, threadId: channelId, count: footers + 1 })
@@ -619,13 +619,13 @@ test('another thread of the channel adds a silent short note; the coordinator re
   `)
 })
 
-test('a btw fork of the coordinator is a worker: no coordinator timers', async () => {
+test('a fork of the coordinator is a worker: no coordinator timers', async () => {
   const { discord, channelId } = twin
   const before = (await discord.channel(channelId).getThreads()).length
-  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Why that choice btw-marker. btw' })
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Why that choice btw-marker. fork' })
   const thread = await waitFor({
-    label: 'btw thread',
-    check: async () => (await discord.channel(channelId).getThreads()).slice(before).find((candidate) => candidate.name?.startsWith('btw:')) ?? null,
+    label: 'fork thread',
+    check: async () => (await discord.channel(channelId).getThreads()).slice(before).find((candidate) => candidate.name?.startsWith('fork:')) ?? null,
   })
   await waitForFooter({ discord, threadId: thread.id })
   const client = await server.client()
@@ -633,6 +633,24 @@ test('a btw fork of the coordinator is a worker: no coordinator timers', async (
   expect(Reflect.get(Object(fork.metadata?.['kimaki']), 'coordinator')).toBeUndefined()
   // The fork copied the coordinator role; its own worker role comes after it.
   const roles = await roleTexts(fork.id)
+  expect(roles.map((text) => (text.includes('## worker of a coordinator') ? 'worker' : 'coordinator'))).toEqual(['coordinator', 'worker'])
+})
+
+test('a btw in the coordinator channel answers there as a reply: no thread, never the coordinator', async () => {
+  const { discord, channelId } = twin
+  const before = (await discord.channel(channelId).getThreads()).length
+  const asked = await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'And the other choice btw-marker. btw' })
+  await waitFor({
+    label: 'btw answer',
+    check: async () => (await discord.channel(channelId).getMessages()).find((message) => message.message_reference?.message_id === asked.id && message.content === 'Side answer.') ?? null,
+  })
+  expect((await discord.channel(channelId).getThreads()).length).toBe(before)
+  const btw = Object.entries(bot.store.getState().btws).find(([, conversation]) => conversation === channelId)?.[0]
+  if (!btw) throw new Error('no btw session bound to the channel')
+  const fork = await (await server.client()).session.get({ sessionID: btw })
+  expect(Reflect.get(Object(fork.metadata?.['kimaki']), 'btw')).toBe(true)
+  // Its marker names the channel like the coordinator's, but the plugin makes it a worker.
+  const roles = await roleTexts(btw)
   expect(roles.map((text) => (text.includes('## worker of a coordinator') ? 'worker' : 'coordinator'))).toEqual(['coordinator', 'worker'])
 })
 

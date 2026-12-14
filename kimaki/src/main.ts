@@ -24,7 +24,7 @@ import { installPluginShim, watchOpencode, type OpencodeEndpoint } from './openc
 import { countUserProjects, defaultMachineName } from './project.ts'
 import { createScheduler, systemClock, type Clock } from './scheduler.ts'
 import { createEventRecorder, syncSessionTranscript } from './session-events.ts'
-import { channelDefaults, createPluginWait, refreshCliContext } from './sessions.ts'
+import { channelDefaults, createPluginWait, recordBtwMessage, refreshCliContext } from './sessions.ts'
 import { createInteractionRegistry, registerSlashCommands } from './slash-commands.ts'
 import { createSleepLock } from './sleeps.ts'
 import { createBotStore } from './store.ts'
@@ -159,6 +159,7 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
       const result = await oc({ opencode }, 'mark session viewed', (client) => client.session.view({ sessionID: sessionId, idle }))
       if (result instanceof Error) return result
     },
+    recordBtwMessage: (input) => recordBtwMessage({ db }, input),
     footerDefaults: (channelId) => channelDefaults({ db, opencode }, channelId),
     footerModelLimit: async ({ directory, model, signal }) => {
       const catalog = await oc({ opencode }, 'model.list', (client) => client.model.list({ location: { directory } }, { signal }))

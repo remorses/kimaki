@@ -89,7 +89,7 @@ export class NoTranscriptionKeyError extends errore.createTaggedError({
 
 type TranscriptionFailure = TranscriptionError | TranscriptionApiError | TranscriptionBlockedError | EmptyTranscriptionError
 
-export type VoiceRoute = 'steer' | 'queue' | 'btw' | 'new-session'
+export type VoiceRoute = 'steer' | 'queue' | 'btw' | 'fork' | 'new-session'
 
 export type TranscriptionResult = {
   transcription: string
@@ -169,8 +169,8 @@ export function voiceMediaType(attachment: Pick<AttachmentLike, 'contentType' | 
 // --- tool schema and prompt
 
 export function buildTranscriptionTool({ agentNames, inSession }: { agentNames: readonly string[]; inSession: boolean }) {
-  // btw and queue need a session to fork from or wait for (V1 "contextual routing").
-  const routes: VoiceRoute[] = inSession ? ['steer', 'queue', 'btw', 'new-session'] : ['steer', 'new-session']
+  // btw, fork and queue need a session to fork from or wait for (V1 "contextual routing").
+  const routes: VoiceRoute[] = inSession ? ['steer', 'queue', 'btw', 'fork', 'new-session'] : ['steer', 'new-session']
   const properties: Record<string, Record<string, unknown>> = {
     transcription: {
       type: 'string',
@@ -183,7 +183,8 @@ export function buildTranscriptionTool({ agentNames, inSession }: { agentNames: 
       description: [
         'Where the message goes. "steer" (default): send it now.',
         inSession ? '"queue": only if the user explicitly says to queue it after the current work.' : null,
-        inSession ? '"btw": only if the user explicitly asks for a side chat or fork with the current context.' : null,
+        inSession ? '"btw": only if the user explicitly asks a side question ("by the way") to answer without interrupting the current work.' : null,
+        inSession ? '"fork": only if the user explicitly asks to fork the session or continue in a new thread with the current context.' : null,
         '"new-session": only if the user explicitly asks for a new chat, session or thread with no history.',
       ]
         .filter((line) => line !== null)
@@ -214,7 +215,7 @@ function transcriptionPrompt({ fileTree, agents }: { fileTree: string; agents: R
     Rules:
     - Never change the meaning. Only transcribe; never answer questions or rephrase them as statements.
     - Fix only grammar, punctuation and markdown formatting.
-    - Remove routing instructions ("queue this", "new chat", "side question") and agent instructions ("use the plan agent") from the transcription.
+    - Remove routing instructions ("queue this", "new chat", "by the way", "fork this") and agent instructions ("use the plan agent") from the transcription.
     - Route only on explicit requests. Never infer a route or an agent from the task content. "Plan the refactor" is not a request for the plan agent.
     - If nothing is left after removing routing words, return an empty transcription.
 
@@ -250,7 +251,7 @@ export function toTranscriptionResult(args: Record<string, unknown>): EmptyTrans
   const route = args['route']
   return {
     transcription,
-    route: route === 'queue' || route === 'btw' || route === 'new-session' ? route : 'steer',
+    route: route === 'queue' || route === 'btw' || route === 'fork' || route === 'new-session' ? route : 'steer',
     agent: typeof args['agent'] === 'string' && args['agent'] ? args['agent'] : null,
   }
 }

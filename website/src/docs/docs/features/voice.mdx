@@ -39,15 +39,16 @@ Ask **explicitly** for a new chat, session, or thread. A new chat starts fresh i
 Fix the login bug. Create a new chat for this.
 ```
 
-To keep the current context, ask explicitly for a **side chat or fork** in a thread that has a session. This works like [btw](./btw):
+To keep the current context, ask explicitly. A **by the way** question is answered by a fork in the same thread, like [btw](./btw). A **fork** moves the context into a new thread, like [fork](./btw#using-fork):
 
 ```text
-Explain the parser. Create a side chat with the current context for this.
+By the way, why did you pick zod?
+Add a logout test. Fork this into a new thread.
 ```
 
-A new chat or a side chat does not interrupt the current thread. Its pending questions and permission requests stay open.
+A new chat, a btw or a fork does not interrupt the current thread. Its pending questions and permission requests stay open.
 
-Queue and side chat only work in a session thread. In a project channel, every voice message starts a new thread anyway.
+Queue, btw and fork only work in a session thread. In a project channel, every voice message starts a new thread anyway.
 
 ## Pick an agent
 

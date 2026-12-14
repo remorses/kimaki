@@ -201,8 +201,22 @@ function drop(effects: readonly Effect[]) {
 }
 
 export type MarkViewed = (input: { sessionId: string; idle: number }) => Promise<Error | void>
+// A posted message of a btw answer: a Discord reply to it continues that btw session.
+export type RecordBtwMessage = (input: { messageId: string; sessionId: string }) => Promise<Error | void>
 
-export function createEffectsRunner({ discord, markViewed, footerDefaults, footerModelLimit }: { discord: Client; markViewed: MarkViewed; footerDefaults: FooterDefaults; footerModelLimit: FooterModelLimit }) {
+export function createEffectsRunner({
+  discord,
+  markViewed,
+  recordBtwMessage,
+  footerDefaults,
+  footerModelLimit,
+}: {
+  discord: Client
+  markViewed: MarkViewed
+  recordBtwMessage: RecordBtwMessage
+  footerDefaults: FooterDefaults
+  footerModelLimit: FooterModelLimit
+}) {
   const workers = new Map<string, ThreadWorker>()
   // After stop(): no more sends or typing, even from effects already queued.
   const lifecycle = { closed: false }
@@ -350,9 +364,14 @@ export function createEffectsRunner({ discord, markViewed, footerDefaults, foote
       await refreshTyping(threadId)
       return
     }
+    const btw = effect.btw
     for (const [index, payload] of markdownMessages(effect).entries()) {
       const replyTo = index === 0 ? effect.replyTo : null
-      await post({ threadId, options: { ...payload, ...(replyTo && { reply: { messageReference: replyTo, failIfNotExists: false } }) }, notify: false })
+      // A btw has no footer to notify: its answer does.
+      const id = await post({ threadId, options: { ...payload, ...(replyTo && { reply: { messageReference: replyTo, failIfNotExists: false } }) }, notify: Boolean(btw) })
+      // Awaited: a reply the user sends right after the answer must find the binding.
+      const recorded = id && btw ? await recordBtwMessage({ messageId: id, sessionId: btw }) : undefined
+      if (recorded instanceof Error) logger.warn(`btw message ${id} of ${btw} not recorded`, recorded)
     }
     await refreshTyping(threadId)
   }

@@ -15,7 +15,7 @@ kimaki send --channel <channel-id> --prompt 'Review this migration' --model 'ope
 kimaki send --thread <thread-id> --prompt 'Try again, think harder' --variant max
 ```
 
-- Works for new sessions, follow-ups with `--thread` or `--session`, `. btw` forks (only the fork changes) and routines with `--send-at`. `kimaki routine edit <id> --variant <name>` changes it later, and `kimaki routine list` shows it.
+- Works for new sessions, follow-ups with `--thread` or `--session`, `. btw` and `. fork` forks (only the fork changes) and routines with `--send-at`. `kimaki routine edit <id> --variant <name>` changes it later, and `kimaki routine list` shows it.
 - With `--agent`, the variant applies to the model that agent brings.
 - An unknown variant fails before the prompt is sent, with the list of the model's variants: `` `openai/gpt-5.4` has no thinking level `max`. Available: `low`, `medium`, `high`, `xhigh` ``.
 - `kimaki channel model provider/model#variant` also accepts the shorthand.

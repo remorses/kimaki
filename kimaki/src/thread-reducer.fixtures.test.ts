@@ -135,7 +135,7 @@ test('a child found by the parentID walk can be counted without its tool progres
   if (child?.type !== 'session.created') throw new Error('fixture has no child session')
   // The bot restarted after the child was created: no session.created, no tool.progress link.
   const afterRestart = events.flatMap((event): ThreadEvent[] => {
-    if (event === child) return [{ type: 'kimaki.child', sessionId: child.data.sessionID, agent: 'general' }]
+    if (event === child) return [{ type: 'kimaki.child', sessionId: child.data.sessionID, agent: 'general', parentId: child.data.parentID ?? '' }]
     if (event.type === 'session.tool.progress' && event.data.metadata['sessionID'] === child.data.sessionID) return []
     return [event]
   })

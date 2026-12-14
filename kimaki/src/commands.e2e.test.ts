@@ -75,7 +75,7 @@ test('the bot registers exactly the static and catalog commands in the guild', a
       "/abort: Stop the current run and clear the queue",
       "/accounts: Show saved OAuth logins: email, active account, fallback blocks, expired tokens",
       "/agent: Set the agent for this session or channel",
-      "/btw: Ask something without polluting or blocking the current session",
+      "/btw: Ask a side question: a fork answers here as a reply, the current run continues",
       "/build-agent: The default agent. Executes tools based on configured permissions.",
       "/clear-queue: Remove queued messages",
       "/command: Run any OpenCode command in this project",

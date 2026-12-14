@@ -171,8 +171,26 @@ export const session_sleeps = s.sqliteTable('session_sleeps', {
   s.index('session_sleeps_status_wake_at_idx').on(table.status, table.wake_at),
 ])
 
+// `. btw` forks: they answer in the conversation they were asked in (a thread, or a
+// coordinator channel), not in a thread of their own. thread_id: that conversation.
+export const btw_sessions = s.sqliteTable('btw_sessions', {
+  session_id: s.text('session_id').primaryKey().notNull(),
+  thread_id: s.text('thread_id').notNull(),
+  created_at: datetime('created_at').default(orm.sql`CURRENT_TIMESTAMP`),
+})
+
+// Discord messages of a btw: its question, its answers and the follow-ups. A Discord
+// reply to one of them continues that btw session instead of the main one.
+export const btw_messages = s.sqliteTable('btw_messages', {
+  message_id: s.text('message_id').primaryKey().notNull(),
+  session_id: s.text('session_id').notNull().references(() => btw_sessions.session_id, { onDelete: 'cascade' }),
+  created_at: datetime('created_at').default(orm.sql`CURRENT_TIMESTAMP`),
+})
+
 export const relations = defineRelations({
   thread_sessions,
+  btw_sessions,
+  btw_messages,
   bot_tokens,
   bot_api_keys,
   bot_settings,
@@ -190,6 +208,12 @@ export const relations = defineRelations({
 }, (r) => ({
   thread_sessions: {
     scheduled_tasks: r.many.scheduled_tasks(),
+  },
+  btw_sessions: {
+    messages: r.many.btw_messages(),
+  },
+  btw_messages: {
+    session: r.one.btw_sessions({ from: r.btw_messages.session_id, to: r.btw_sessions.session_id }),
   },
   bot_tokens: {
     api_keys: r.one.bot_api_keys({ from: r.bot_tokens.app_id, to: r.bot_api_keys.app_id }),

@@ -43,11 +43,26 @@ import { discordMessageId, formatEcho, queuedItems } from './queue.ts'
 import { noAnswerError, parseRemoteResult, remoteEnvelope, promptFilePath, REMOTE_TIMEOUT_MS, type RemoteResult } from './remote-send.ts'
 import { parseTextMessage, type Route } from './routes.ts'
 import { allMessages } from './session-events.ts'
-import { addFollowers, agentSelection, ensureSessionMarker, forkBtw, isSessionGone, liveProject, replaceGoneSession, startSession, switchAgent, switchModel, withVariant, conversationProject } from './sessions.ts'
+import {
+  addFollowers,
+  agentSelection,
+  askBtw,
+  conversationProject,
+  ensureSessionMarker,
+  forkWithPrompt,
+  isSessionGone,
+  liveProject,
+  recordBtwMessage,
+  replaceGoneSession,
+  startSession,
+  switchAgent,
+  switchModel,
+  withVariant,
+} from './sessions.ts'
 import { cancelSleep } from './sleeps.ts'
 import type { ScheduledRun } from './system-prompt.ts'
 import { attachmentsBlock, stripTurnContext, type PromptAttachment, type TurnContext } from './system-prompt.ts'
-import { isBusy, type UploadFile } from './thread-reducer.ts'
+import { isBusy, sessionTree, type UploadFile } from './thread-reducer.ts'
 import { resolveWorkingDirectory } from './worktrees.ts'
 
 const logger = createLogger('PROMPT')
@@ -155,15 +170,18 @@ async function splitPromptFiles(files: readonly PromptFile[]) {
   return { attached, attachments }
 }
 
-// Questions and permissions of the thread (root and children) that wait for the user.
-export async function cancelPendingUi(bot: Bot, threadId: string): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
+// Questions and permissions of the thread that wait for the user. `sessionId`: only those of
+// that session and its subagents (a steer of the root leaves a btw's questions alone), else all.
+export async function cancelPendingUi(bot: Bot, { threadId, sessionId }: { threadId: string; sessionId?: string }): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
   if (!bot.opencode.endpoint) return new OpenCodeUnavailableError({ reason: 'not connected' })
   const view = bot.store.getState().threads[threadId]
   if (!view) return
-  const forms = Object.entries(view.forms).map(([formID, form]) =>
+  const tree = sessionId ? sessionTree(view, sessionId) : null
+  const owned = (item: { sessionId: string }) => !tree || tree.has(item.sessionId)
+  const forms = Object.entries(view.forms).filter(([, form]) => owned(form)).map(([formID, form]) =>
     oc(bot, 'session.form.cancel', (client) => client.session.form.cancel({ sessionID: form.sessionId, formID })),
   )
-  const permissions = Object.entries(view.permissions).map(([requestID, request]) =>
+  const permissions = Object.entries(view.permissions).filter(([, request]) => owned(request)).map(([requestID, request]) =>
     oc(bot, 'permission.reply', (client) => client.permission.reply({ sessionID: request.sessionId, requestID, decision: 'reject' })),
   )
   // Settled meanwhile by someone else is fine: log and go on.
@@ -193,7 +211,7 @@ export async function steer(
     sender?: Sender
   },
 ): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
-  const cancelled = await cancelPendingUi(bot, input.threadId)
+  const cancelled = await cancelPendingUi(bot, { threadId: input.threadId, sessionId: input.sessionId })
   if (cancelled instanceof Error) return cancelled
   const interrupted = await interrupt(bot, input.sessionId)
   if (interrupted instanceof Error) return interrupted
@@ -229,17 +247,20 @@ export async function clearQueue(
   return { cleared: targets.map((item) => shown.get(item.id) ?? stripTurnContext(item.payload.text)) }
 }
 
-// /abort: stop the run, drop the queue, cancel pending questions and permissions.
+// /abort: stop the run and the running btws, drop the queue, cancel pending questions and permissions.
 export async function abort(bot: Bot, { threadId }: { threadId: string }) {
   const sessionId = rootSession(bot, threadId)
   if (sessionId instanceof Error) return sessionId
   await cancelSleep(bot, sessionId)
   const cleared = await clearQueue(bot, { threadId })
   if (cleared instanceof Error) return cleared
-  const cancelled = await cancelPendingUi(bot, threadId)
+  const cancelled = await cancelPendingUi(bot, { threadId })
   if (cancelled instanceof Error) return cancelled
-  const interrupted = await interrupt(bot, sessionId)
-  if (interrupted instanceof Error) return interrupted
+  const btws = Object.entries(bot.store.getState().threads[threadId]?.btws ?? {}).flatMap(([id, btw]) => (btw.running ? [id] : []))
+  for (const id of [sessionId, ...btws]) {
+    const interrupted = await interrupt(bot, id)
+    if (interrupted instanceof Error) return interrupted
+  }
   // interrupt does not stop user shells (`!cmd`): they run in the background.
   const killed = await killShells(bot, { sessionId })
   if (killed instanceof Error) return killed
@@ -329,7 +350,7 @@ async function command(
     return steer(bot, { ...input, text: typed })
   }
   if (!route.queue) {
-    const cancelled = await cancelPendingUi(bot, input.threadId)
+    const cancelled = await cancelPendingUi(bot, { threadId: input.threadId, sessionId: input.sessionId })
     if (cancelled instanceof Error) return cancelled
     const interrupted = await interrupt(bot, input.sessionId)
     if (interrupted instanceof Error) return interrupted
@@ -372,7 +393,7 @@ export async function runInSession(
     threadId: string
     threadName: string
     directory: string
-    route: Exclude<Route, { kind: 'btw' | 'new-session' }>
+    route: Exclude<Route, { kind: 'btw' | 'fork' | 'new-session' }>
     author: Author
     messageId: string
     files: readonly PromptFile[]
@@ -417,6 +438,7 @@ export async function dispatch(
     sender,
     model,
     parentSessionId,
+    btw,
   }: {
     conversation: Conversation
     route: Route
@@ -426,24 +448,37 @@ export async function dispatch(
     echo?: string
     sender?: Sender
     model?: ModelChoice | null
-    // `kimaki send --parent-session`: only a btw fork records it, the session itself exists.
+    // `kimaki send --parent-session`: only a fork or btw records it, the session itself exists.
     parentSessionId?: string
+    // The input continues this btw session (a Discord reply to one of its messages), not the root.
+    btw?: string
   },
 ) {
-  // forkBtw and startSession log their own input.
-  if (route.kind !== 'btw' && route.kind !== 'new-session') {
-    logPrompt({ route, author, target: `${conversation.isThread() ? 'thread' : 'coordinator'} ${conversation.id}`, files })
+  // askBtw, forkWithPrompt and startSession log their own input.
+  if (route.kind !== 'btw' && route.kind !== 'fork' && route.kind !== 'new-session') {
+    logPrompt({ route, author, target: `${btw ? `btw ${btw} in ` : ''}${conversation.isThread() ? 'thread' : 'coordinator'} ${conversation.id}`, files })
+  }
+  if (btw && (route.kind === 'shell' || route.kind === 'command')) {
+    return new ConfigError({ reason: 'A reply to a btw answer continues that btw with a prompt. Send shell and OpenCode commands without replying: they run in the main session.' })
   }
   const bound = rootSession(bot, conversation.id)
   if (bound instanceof Error) return bound
-  // New input supersedes a pending `kimaki sleep` of this session.
-  await cancelSleep(bot, bound)
+  // New input for the root supersedes its pending `kimaki sleep`. A btw or a fork runs beside it.
+  if (!btw && route.kind !== 'btw' && route.kind !== 'fork') await cancelSleep(bot, bound)
   const found = await conversationProject(bot, conversation)
-  const replaced = found instanceof Error && isSessionGone(found) ? await replaceGoneSession(bot, { conversation, sessionId: bound, route, author }) : null
+  const replaced = !btw && found instanceof Error && isSessionGone(found) ? await replaceGoneSession(bot, { conversation, sessionId: bound, route, author }) : null
   if (replaced instanceof Error) return replaced
-  const sessionId = replaced ?? bound
+  const root = replaced ?? bound
   const project = replaced ? await conversationProject(bot, conversation) : found
   if (project instanceof Error) return project
+  const sessionId = btw ?? root
+  if (btw) {
+    // Routes it again when a rebind or a cold view lost it; the reply joins its messages.
+    bot.eventLoop.bindBtw({ threadId: conversation.id, sessionId: btw })
+    // A `. btw` reply asks a new btw, which owns its question message (askBtw).
+    const recorded = route.kind !== 'btw' && discordMessageId(messageId) ? await recordBtwMessage(bot, { messageId, sessionId: btw }) : undefined
+    if (recorded instanceof Error) return recorded
+  }
   const marked = await ensureSessionMarker(bot, {
     sessionId,
     conversation,
@@ -453,12 +488,14 @@ export async function dispatch(
   })
   if (marked instanceof Error) return marked
   // A person wrote in a worker thread: its coordinator learns about it now, without waking (the run's end wakes it).
-  if (!sender && conversation.isThread() && route.kind !== 'new-session') {
+  if (!sender && !btw && conversation.isThread() && route.kind !== 'new-session') {
     void noteThreadPrompt(bot, { sessionId, threadId: conversation.id, threadName: conversation.name, text: routeText(route), username: author.username, kind: route.kind })
   }
   switch (route.kind) {
     case 'btw':
-      return forkBtw(bot, { source: conversation, text: route.text, author, messageId, files, agent: route.agent, model, parentSessionId, sender })
+      return askBtw(bot, { source: conversation, sessionId, text: route.text, author, messageId, files, agent: route.agent, model, parentSessionId, sender, echo })
+    case 'fork':
+      return forkWithPrompt(bot, { source: conversation, sessionId, text: route.text, author, messageId, files, agent: route.agent, model, parentSessionId, sender })
     case 'new-session':
       // A fresh conversation in the same channel, with no history.
       return startSession(bot, {
@@ -473,7 +510,7 @@ export async function dispatch(
       })
     default: {
       // The coordinator keeps its agent and model: a worker's `kimaki send --agent <current_agent>` names the worker's agent.
-      const coordinator = !conversation.isThread()
+      const coordinator = !conversation.isThread() && !btw
       if (coordinator && route.kind === 'steer' && route.agent) logger.log(`ignoring agent ${route.agent} of a prompt to coordinator ${conversation.id}`)
       return runInSession(bot, {
         sessionId,
@@ -633,10 +670,12 @@ export async function send(
   const sender: Sender = { ...(input.senderSessionId && { sessionId: input.senderSessionId }), ...(input.wait !== undefined && { waitUntil: Date.now() + input.wait * 1000 }) }
   const route = parseTextMessage({ content: input.prompt })
   if (!route) return new ConfigError({ reason: 'Prompt is empty' })
-  if (input.agent && (route.kind === 'steer' || route.kind === 'btw')) route.agent = input.agent
+  if (input.agent && (route.kind === 'steer' || route.kind === 'btw' || route.kind === 'fork')) route.agent = input.agent
 
   if (input.sessionId || input.threadId) {
-    const threadId = input.threadId ?? threadOfSession(bot, input.sessionId!)
+    // `--session <btw session>` continues that btw, like a Discord reply to its answer.
+    const btw = input.sessionId && bot.store.getState().btws[input.sessionId] ? input.sessionId : undefined
+    const threadId = input.threadId ?? (btw ? bot.store.getState().btws[btw] : threadOfSession(bot, input.sessionId!))
     if (!threadId) return new ConfigError({ reason: 'No local thread for this session. Use --thread on its owning machine.' })
     const thread = await fetchConversation(bot, threadId)
     if (thread instanceof Error) return thread
@@ -654,23 +693,24 @@ export async function send(
     }
     const flags = modelFlags(input)
     if (flags instanceof Error) return flags
-    // The coordinator keeps its model; /model in its channel changes it. A btw fork of it is a worker.
-    const fork = route.kind === 'btw'
-    const applies = thread.isThread() || fork
+    // The coordinator keeps its model; /model in its channel changes it. A fork or btw of it is not the coordinator.
+    const fork = route.kind === 'btw' || route.kind === 'fork'
+    const applies = thread.isThread() || fork || Boolean(btw)
     if ((flags.model || flags.variant) && !applies) logger.log(`ignoring --model/--variant of a prompt to coordinator ${thread.id}`)
-    const agent = route.kind === 'steer' || route.kind === 'btw' ? route.agent : undefined
-    const model = applies ? await followUpModel(bot, { sessionId, ...flags, agent }) : null
+    const agent = route.kind === 'steer' || route.kind === 'btw' || route.kind === 'fork' ? route.agent : undefined
+    const target = btw ?? sessionId
+    const model = applies ? await followUpModel(bot, { sessionId: target, ...flags, agent }) : null
     if (model instanceof Error) return model
-    // A btw fork switches itself (forkBtw): the source keeps its model.
+    // A fork or btw switches itself (sessions.ts): the source keeps its model.
     if (model && !fork) {
-      const switched = await switchModel(bot, { sessionId, model })
+      const switched = await switchModel(bot, { sessionId: target, model })
       if (switched instanceof Error) return switched
     }
     const echo = shownIn ? undefined : formatEcho({ username: author.username, text: routeText(route) })
     // --model reaches the agent switch too, so an agent with its own model cannot replace it.
-    const result = await dispatch(bot, { conversation: thread, route, author, messageId, files: input.files, echo, sender, parentSessionId: input.parentSessionId, model })
+    const result = await dispatch(bot, { conversation: thread, route, author, messageId, files: input.files, echo, sender, parentSessionId: input.parentSessionId, model, btw })
     if (result instanceof Error) return result
-    return result ?? { threadId, sessionId: bot.store.getState().roots[threadId]! }
+    return result ?? { threadId, sessionId: target }
   }
 
   const row = await bot.db.query.channel_directories

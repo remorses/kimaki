@@ -92,9 +92,10 @@ function markerValue(session: RoleSession, key: string): unknown {
   return kimaki && typeof kimaki === 'object' ? Reflect.get(kimaki, key) : null
 }
 
-// Root Kimaki sessions only. A `warmup` marker field overrides the windows (tests).
+// Root Kimaki sessions only, not btws: a side question rarely gets a follow-up, so keep-alives
+// and compaction would cost more than they save. A `warmup` marker field overrides the windows (tests).
 function readWindows(session: RoleSession): Windows | null {
-  if (session.parentID || !markerString(session, 'threadId')) return null
+  if (session.parentID || !markerString(session, 'threadId') || isBtw(session)) return null
   const warmup = markerValue(session, 'warmup')
   const read = (key: string, fallback: number) => {
     const value: unknown = warmup && typeof warmup === 'object' ? Reflect.get(warmup, key) : null
@@ -327,9 +328,15 @@ function markerString(session: RoleSession, key: string): string | null {
   return typeof value === 'string' ? value : null
 }
 
+// A `. btw` fork answers in its source conversation (sessions.ts askBtw): in a coordinator
+// channel its marker names the channel too, but it is never the coordinator.
+function isBtw(session: RoleSession): boolean {
+  return markerValue(session, 'btw') === true
+}
+
 function coordinatorChannel(session: RoleSession): string | null {
   const channelId = markerString(session, 'channelId')
-  return channelId && markerString(session, 'threadId') === channelId ? channelId : null
+  return channelId && !isBtw(session) && markerString(session, 'threadId') === channelId ? channelId : null
 }
 
 function parentOf(session: RoleSession): string | undefined {
@@ -479,7 +486,8 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     - **Add to its current task** (steer): \`kimaki send --thread <thread_id> --prompt '...' --wait 5\`. It interrupts the current run and the worker continues with the new input.
     - **A separate task after the current one** (queue): the same command, with the prompt ending in \`. queue\`. It runs when the current run is done.
-    - **Related parallel work with the same context** (fork): \`kimaki send --thread <thread_id> --prompt '... btw' --parent-session ${sessionId} --wait 5\`. A new thread gets the whole history; the source keeps running. Only when it touches different files than the work still running there.
+    - **Related parallel work with the same context** (fork): \`kimaki send --thread <thread_id> --prompt '... fork' --parent-session ${sessionId} --wait 5\`. A new thread gets the whole history; the source keeps running. Only when it touches different files than the work still running there.
+    - **A quick question to a busy worker** (btw): \`kimaki send --thread <thread_id> --prompt '... btw' --wait 60\`. A fork with its context answers inside its thread, without interrupting it; the command prints the answer. No new thread.
     - **Stop it**: \`kimaki session abort <id>\`. The thread stays and can continue later.
     - **Take the user out of it**: \`kimaki thread remove-user <thread_id> --user '<user-id>'\`, when the user asks to stop following a thread and hear about it only from you. Its notes then wake you with \`<user-left-thread>\`.
 
@@ -547,7 +555,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     Queued in <#1501>, after the flaky test fix.
 
     user (1492): and add a logout test meanwhile
-    you: [kimaki send --thread 1501 --prompt '... btw' --wait 5, fork thread 1503 starts, still running after 5s]
+    you: [kimaki send --thread 1501 --prompt '... fork' --wait 5, fork thread 1503 starts, still running after 5s]
     you: IDLE
     [<session-finished> of the first run of 1501 wakes you; you read its critique patch]
     you:
@@ -643,7 +651,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
   `
 }
 
-// A thread of a coordinator channel. A btw fork carries the coordinator's history: it must not take its role.
+// A thread of a coordinator channel. A fork or btw carries the coordinator's history: it must not take its role.
 // The channel ID always resolves to the current coordinator, also after /reset-coordinator.
 function workerSection(channelId: string): string {
   return dedent`

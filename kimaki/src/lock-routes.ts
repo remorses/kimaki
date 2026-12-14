@@ -21,7 +21,7 @@ import { setChannelAgent, setChannelModel, setGlobalModel, setVerbosity } from '
 import { channelWorktrees, manageWorktree, newWorktree, setAutoWorktrees } from './commands/worktree-commands.ts'
 import { ConfigError, DbError, DiscordError, FilesystemError, OpenCodeUnavailableError } from './errors.ts'
 import { RESTART_EXIT_CODE } from './lock-server.ts'
-import { abort, cancelQueuedPrompt, clearQueue, send, shell, upload } from './prompt.ts'
+import { abort, cancelQueuedPrompt, clearQueue, interrupt, send, shell, upload } from './prompt.ts'
 import { createTask, deleteTask, editTask, runTaskNow } from './scheduler.ts'
 import * as schema from './schema.ts'
 import { channelForDirectory, channelForSession, fork, resume, sessionCwd } from './sessions.ts'
@@ -195,14 +195,24 @@ const sessionTarget = {
   threadId: text('threadId').optional(),
 }
 
+// `sessionId` is the thread's root. `btw`: the input named a btw session of that thread
+// (an agent in a btw calls `kimaki` with its own session ID); actions on it must not touch the root.
 function localSession(bot: Bot, input: { sessionId?: string; threadId?: string }) {
-  const { sessionThreads, roots } = bot.store.getState()
+  const { sessionThreads, roots, btws } = bot.store.getState()
   const threadId = input.threadId ?? (input.sessionId ? sessionThreads[input.sessionId] : undefined)
   const sessionId = threadId ? roots[threadId] : undefined
   if (!threadId || !sessionId) return new ConfigError({ reason: 'No local session. Pass a session ID, thread ID or thread URL.' })
   if (!bot.opencode.endpoint) return new OpenCodeUnavailableError({ reason: 'not connected' })
-  return { threadId, sessionId }
+  const btw = input.sessionId && btws[input.sessionId] === threadId ? input.sessionId : null
+  return { threadId, sessionId, btw }
 }
+
+// A prompt for the session the target names: a btw continues as a btw, else the thread's root.
+function sendTo(bot: Bot, target: { threadId: string; btw: string | null }, prompt: string) {
+  return send(bot, target.btw ? { sessionId: target.btw, prompt } : { threadId: target.threadId, prompt })
+}
+
+const BTW_ROOT_ACTION = 'This acts on the main session of the thread, not on a btw session. Run it with the thread ID.'
 
 // A session ID as is (it can be a subagent), else the root session of the thread.
 function sessionOf(bot: Bot, input: { sessionId?: string; threadId?: string }) {
@@ -595,6 +605,7 @@ export const lockRoutes = {
     run: async (bot, input) => {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
+      if (target.btw && input.directory) return new ConfigError({ reason: BTW_ROOT_ACTION })
       const thread = await fetchConversation(bot, target.threadId)
       if (thread instanceof Error) return thread
       return sessionCwd(bot, { conversation: thread, directory: input.directory })
@@ -606,8 +617,10 @@ export const lockRoutes = {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
       const title = input.text
-      const renamed = await oc(bot, 'session.update', (client) => client.session.update({ sessionID: target.sessionId, title }))
+      const renamed = await oc(bot, 'session.update', (client) => client.session.update({ sessionID: target.btw ?? target.sessionId, title }))
       if (renamed instanceof Error) return renamed
+      // A btw shares the thread of its root: the thread keeps the root's name.
+      if (target.btw) return { title }
       const thread = await fetchConversation(bot, target.threadId)
       if (thread instanceof Error) return thread
       // A coordinator channel keeps its project name.
@@ -655,6 +668,11 @@ export const lockRoutes = {
     run: async (bot, input) => {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
+      if (target.btw) {
+        const interrupted = await interrupt(bot, target.btw)
+        if (interrupted instanceof Error) return interrupted
+        return { cleared: [] }
+      }
       return abort(bot, { threadId: target.threadId })
     },
   }),
@@ -686,7 +704,7 @@ export const lockRoutes = {
     run: async (bot, input) => {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
-      return send(bot, { threadId: target.threadId, prompt: `/${input.text}${input.queue ? ' . queue' : ''}` })
+      return sendTo(bot, target, `/${input.text}${input.queue ? ' . queue' : ''}`)
     },
   }),
   'session.shell': route({
@@ -694,6 +712,7 @@ export const lockRoutes = {
     run: async (bot, input) => {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
+      if (target.btw) return new ConfigError({ reason: BTW_ROOT_ACTION })
       const started = shell(bot, { ...target, command: input.text })
       if (started instanceof Error) return started
       return { started: true }
@@ -704,7 +723,7 @@ export const lockRoutes = {
     run: async (bot, input) => {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
-      return send(bot, { threadId: target.threadId, prompt: `${input.text}. btw` })
+      return sendTo(bot, target, `${input.text}. btw`)
     },
   }),
   'queue.add': route({
@@ -712,7 +731,7 @@ export const lockRoutes = {
     run: async (bot, input) => {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
-      return send(bot, { threadId: target.threadId, prompt: `${input.text}. queue` })
+      return sendTo(bot, target, `${input.text}. queue`)
     },
   }),
   'queue.list': route({

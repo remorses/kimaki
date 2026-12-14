@@ -499,6 +499,34 @@ test('coordinator: a prompt reply goes to its Discord message, a queued one gets
   expect(thread.filter((effect) => effect.type === 'markdown').map((effect) => effect.replyTo)).toEqual([null, null, null])
 })
 
+test('btw: each answer replies to the prompt it runs, no banner, tool lines, acks or footer; the root is untouched', () => {
+  let next = 101
+  const events = loadFixture('queue-plain.events.jsonl').map((event): V2Event => {
+    if (event.type !== 'session.inbox.enqueued' || event.data.item.type !== 'user') return event
+    // The last prompt came from `kimaki send`: no Discord message, an echo instead.
+    const discord = next === 103 ? { messageId: 'cli-uuid', echo: '-# » **CLI:** cherry please' } : { messageId: String(next) }
+    next++
+    const item = { ...event.data.item, payload: { ...event.data.item.payload, metadata: { discord } } }
+    return { ...event, data: { ...event.data, item } }
+  })
+  const btw = rootSessionId(events)
+  const view = emptyView({ sessionId: 'ses_root', channelId: 'channel', directory: '/project', isNew: true, coordinator: false, btws: [btw] })
+  const result = replay({ events, view })
+  expect(effectLines(result.effects)).toMatchInlineSnapshot(`
+    [
+      "[typing on]",
+      "[btw] [reply to 101] Done.",
+      "[btw] [reply to 102] apple",
+      "-# » **CLI:** cherry please",
+      "[btw] cherry",
+      "[typing off]",
+    ]
+  `)
+  expect(result.view.btws[btw]).toMatchObject({ running: false, pending: {} })
+  expect(result.view.turn).toBe(null)
+  expect(result.view.bannerPending).toBe(true)
+})
+
 test('snapshot marks an item promoted while disconnected as started, without an echo', () => {
   const events = loadFixture('queue-plain.events.jsonl')
   const index = events.findIndex((event) => event.type === 'session.inbox.enqueued' && event.data.item.delivery === 'queue')

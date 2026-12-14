@@ -364,7 +364,7 @@ async function sendInput(
     model = null,
   }: {
     interaction: ChatInputCommandInteraction
-    route: Exclude<Route, { kind: 'btw' | 'new-session' | 'queue' }>
+    route: Exclude<Route, { kind: 'btw' | 'fork' | 'new-session' | 'queue' }>
     echo: string
     // A model for this session only (`/<agent>-agent variant:`).
     model?: ModelChoice | null

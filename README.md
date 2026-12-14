@@ -64,7 +64,7 @@ Kimaki adds a layer of orchestration features on top of OpenCode. The ones worth
 
 - **[Routines](https://kimaki.dev/docs/features/routines)**: run the bot on a schedule (cron or a future time). For example, every morning read your inbox with a CLI like [Zele](https://github.com/remorses/zele) and post an email digest thread; then reply to mark some read or unsubscribe.
 - **[The queue](https://kimaki.dev/docs/features/queue)**: queue a message to send when the current run finishes. Great for "review this when you're done" or "commit at the end". End any message with `. queue` and even edit it later to update the queued text.
-- **[btw](https://kimaki.dev/docs/features/btw)**: fork the current context into a new thread to ask a clarifying question in parallel while the agent keeps working. End a message with `. btw` or run `/btw`.
+- **[btw and fork](https://kimaki.dev/docs/features/btw)**: ask a clarifying question while the agent keeps working. End a message with `. btw` (or run `/btw`) and a fork of the session answers in the same thread, as a reply; reply to that answer to continue it. End it with `. fork` to fork the context into a new thread instead.
 - **[Worktrees](https://kimaki.dev/docs/features/worktrees)**: `/new-worktree` starts a session in an isolated Git worktree so it never touches your main checkout. In a thread it forks the current context. `/merge-worktree` merges the commits into a local branch with rebase or squash.
 - **[Diff viewer](https://kimaki.dev/docs/features/diff-viewer)**: `/diff` generates a shareable URL to review changes in a real diff viewer from your phone or browser.
 - **[Voice messages](https://kimaki.dev/docs/features/voice)**: record a voice note; Kimaki transcribes it using your project's file tree for accuracy.
@@ -110,7 +110,7 @@ Kimaki ships a full set of slash commands and a CLI. The most common slash comma
 | `/login` | Authenticate a provider (OAuth subscription or API key) |
 | `/accounts` | Show saved OAuth logins: email, active account, fallback blocks, expired tokens |
 | `/queue <message>` | Queue a message to send after the current response finishes |
-| `/btw <prompt>` | Fork context into a new thread to ask a side question |
+| `/btw <prompt>` | Ask a side question: a fork answers in the same thread, as a reply |
 | `/new-worktree <name>` | Start a session in an isolated git worktree |
 | `/merge-worktree` | Merge this worktree into a local branch |
 | `/diff` | Generate a shareable diff URL |

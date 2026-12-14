@@ -1178,6 +1178,10 @@ Instructions, agent, model are part of the forked session, so nothing to copy. C
 thread, bind it, prompt. `/fork` uses `before: messageID` and replays history from
 `session.message.list`.
 
+**Changed 2026-12-14:** the new-thread behavior is now `. fork`. `. btw` and `/btw` fork the
+session but answer in the same thread, as Discord replies, and a reply to a btw message
+continues that btw. See `plans/decisions/btw-and-fork.md`.
+
 
 
 ### 9.4 One route type for text and voice

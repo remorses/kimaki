@@ -1,6 +1,6 @@
 // Sessions and their threads: the only module that creates session threads
 // and binds sessions to them (spec 27.2). New sessions, /resume, /fork,
-// /fork-subagent, btw forks, the session marker and the instructions entry.
+// /fork-subagent, `. fork` threads, `. btw` sessions, the session marker and the instructions entry.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -37,7 +37,7 @@ import { createLogger } from './logger.ts'
 import type { OpenCodeClient, OpencodeEndpoint } from './opencode-server.ts'
 import { logPrompt, prompt, runInSession, type Sender } from './prompt.ts'
 import { replaceProjectChannel } from './project.ts'
-import { formatEcho, formatEchoReply } from './queue.ts'
+import { discordMessageId, formatEcho, formatEchoReply } from './queue.ts'
 import type { Route } from './routes.ts'
 import * as schema from './schema.ts'
 import { disabledSkillRules } from './builtin-skills.ts'
@@ -49,7 +49,8 @@ const logger = createLogger('SESSIONS')
 
 type PermissionRules = NonNullable<NonNullable<Parameters<OpenCodeClient['session']['create']>[0]>['permissions']>
 
-export function btwPrompt({
+// `. fork`: the first prompt of a fork in a new thread.
+export function forkPrompt({
   text,
   parentSessionId,
   sourceThreadId,
@@ -63,14 +64,27 @@ export function btwPrompt({
   threadId: string
 }): string {
   return [
-    'The user asked a side question while you were working on another task.',
-    'This is a forked session whose ONLY goal is to answer this question.',
-    'Do NOT continue, resume, or reference the previous task. Only answer the question below.',
+    'The user forked this session into a new thread for the request below. The original session keeps working on its own task.',
+    'Do NOT continue or resume the previous task. Only do what the request below asks.',
     '',
     `Parent session: ${parentSessionId} (thread <#${sourceThreadId}>)`,
     'Do NOT send messages to the parent session unless the user explicitly asks you to.',
     // The instructions entry is copied from the parent (prompt cache); these IDs win.
     `This fork has its own IDs: OpenCode session ${sessionId}, Discord thread ${threadId}.`,
+    '',
+    text,
+  ].join('\n')
+}
+
+// `. btw`: the first prompt of a fork that answers in the same conversation.
+export function btwPrompt({ text, parentSessionId, sessionId }: { text: string; parentSessionId: string; sessionId: string }): string {
+  return [
+    'The user asked a side question while the main session keeps working. This forked session only answers it.',
+    'Do NOT continue, resume, or reference the previous task. Answer the question below, short and direct.',
+    `Your answer shows in the same Discord thread, as a reply to the question. The main session (${parentSessionId}) does not see it.`,
+    'Do NOT send messages to the main session unless the user explicitly asks you to.',
+    // The instructions entry is copied from the parent (prompt cache): the thread is the same, the session is not.
+    `This fork has its own OpenCode session ID: ${sessionId}. Use it where a Kimaki command takes a session.`,
     '',
     text,
   ].join('\n')
@@ -561,7 +575,7 @@ export async function startSession(
     channelId: string
     directory: string
     // The first input: a prompt, a shell command or an OpenCode command.
-    route: Exclude<Route, { kind: 'btw' | 'new-session' | 'queue' }>
+    route: Exclude<Route, { kind: 'btw' | 'fork' | 'new-session' | 'queue' }>
     author: Author
     // More Discord users to add to the thread, next to the author (`kimaki send --user`).
     members?: readonly string[]
@@ -723,7 +737,7 @@ export async function startCoordinator(
     files = [],
   }: {
     channel: TextChannel
-    route: Exclude<Route, { kind: 'btw' | 'new-session' | 'queue' }>
+    route: Exclude<Route, { kind: 'btw' | 'fork' | 'new-session' | 'queue' }>
     author: Author
     messageId: string
     files?: readonly PromptFile[]
@@ -782,7 +796,7 @@ export async function endCoordinator(bot: Bot, channelId: string): Promise<DbErr
   bot.eventLoop.unbind(channelId)
 }
 
-// --- Sessions that get a new thread: /resume, /fork, /fork-subagent, btw.
+// --- Sessions that get a new thread: /resume, /fork, /fork-subagent, `. fork`.
 
 // Binds an existing session to a new thread. Order matters:
 //
@@ -949,6 +963,9 @@ export async function resume(bot: Bot, { channelId, sessionId, author }: { chann
   if (channel instanceof Error) return channel
   if (project instanceof Error) return project
   if (!project) return new ConfigError({ reason: 'This channel is not configured with a project directory' })
+  if (bot.store.getState().btws[sessionId]) {
+    return new ConfigError({ reason: 'This is a btw session: reply to one of its messages to continue it, or end a reply with `. fork` to move it to a new thread.' })
+  }
   const info = await oc(bot, 'session.get', (client) => client.session.get({ sessionID: sessionId }))
   if (info instanceof Error) return info
   if (await resolveWorkingDirectory({ projectDirectory: project.directory, candidate: info.location.directory }) instanceof Error) {
@@ -1061,13 +1078,14 @@ export async function fork(
   })
 }
 
-// Fork the whole session into a new "btw:" thread that answers one side
-// question (V1 /btw). The source session keeps running. The fork inherits
+// `. fork`: fork the whole session (the root, or a btw the user replied to) into a
+// new "fork:" thread with a prompt. The source keeps running. The fork inherits
 // messages, agent, model and instructions, so its prompt cache is warm.
-export async function forkBtw(
+export async function forkWithPrompt(
   bot: Bot,
   {
     source,
+    sessionId: sourceSessionId,
     text,
     author,
     messageId,
@@ -1078,22 +1096,22 @@ export async function forkBtw(
     sender,
   }: {
     source: Conversation
+    // The session to fork: the conversation's root, or one of its btws.
+    sessionId: string
     text: string
     author: Author
     messageId: string
     files?: readonly PromptFile[]
-    // Another agent for the fork (/btw agent option, voice message); default keeps the source agent.
+    // Another agent for the fork (voice message, `kimaki send --agent`); default keeps the source agent.
     agent?: string
-    // `kimaki send --model/--variant` with `. btw`: only the fork switches, the source keeps its model.
+    // `kimaki send --model/--variant` with `. fork`: only the fork switches, the source keeps its model.
     model?: ModelChoice | null
     // Explicit `kimaki send --parent-session`, recorded in the fork's marker.
     parentSessionId?: string
     sender?: Sender
   },
 ): Promise<ConfigError | OpenCodeUnavailableError | OpenCodeError | DiscordError | DbError | { threadId: string; sessionId: string }> {
-  logPrompt({ route: { kind: 'btw', text }, author, target: `btw fork of ${source.id}`, files })
-  const sourceSessionId = rootSession(bot, source.id)
-  if (sourceSessionId instanceof Error) return sourceSessionId
+  logPrompt({ route: { kind: 'fork', text }, author, target: `fork of ${sourceSessionId}`, files })
   const project = await conversationProject(bot, source)
   if (project instanceof Error) return project
   // Check the agent before creating anything, so an unknown name leaves no half set up thread.
@@ -1107,17 +1125,17 @@ export async function forkBtw(
   const [forked, thread] = await Promise.all([
     oc(bot, 'session.fork', (client) => client.session.fork({ sessionID: sourceSessionId })),
     channel.threads
-      .create({ name: `btw: ${text.replace(/\s+/g, ' ')}`.slice(0, 100), autoArchiveDuration: 1440 })
-      .catch((cause) => new DiscordError({ operation: 'create btw thread', cause })),
+      .create({ name: `fork: ${text.replace(/\s+/g, ' ')}`.slice(0, 100), autoArchiveDuration: 1440 })
+      .catch((cause) => new DiscordError({ operation: 'create fork thread', cause })),
   ])
   // Either side failed: remove the other so nothing is left half set up.
   if (forked instanceof Error) {
-    if (!(thread instanceof Error)) await thread.delete('btw fork failed').catch(() => undefined)
+    if (!(thread instanceof Error)) await thread.delete('fork failed').catch(() => undefined)
     return forked
   }
   if (thread instanceof Error) {
     const removed = await oc(bot, 'session.remove', (client) => client.session.remove({ sessionID: forked.id }))
-    if (removed instanceof Error) logger.warn(`discard btw fork ${forked.id}`, removed)
+    if (removed instanceof Error) logger.warn(`discard fork ${forked.id}`, removed)
     return thread
   }
 
@@ -1131,7 +1149,8 @@ export async function forkBtw(
     ...(followers.length > 0 && { followers }),
   }
   const fromCoordinator = !source.isThread()
-  const marked = await oc(bot, 'session.update', (client) => client.session.update({ sessionID: forked.id, metadata: { kimaki } }))
+  // A fork of a btw must not keep its `btw` marker field: the new marker replaces the copied one.
+  const marked = await oc(bot, 'session.update', (client) => client.session.update({ sessionID: forked.id, title: thread.name, metadata: { kimaki } }))
   if (marked instanceof Error) return marked
   // A fork of a thread keeps its copied instructions (prompt cache); a fork of a coordinator gets thread
   // ones. The plugin makes it a worker (plugin/coordinator.ts).
@@ -1147,29 +1166,23 @@ export async function forkBtw(
     isNew: false,
   })
   if (bound instanceof Error) return bound
-  for (const id of followers) await thread.members.add(id).catch((e: Error) => logger.warn(`add btw member`, e))
+  for (const id of followers) await thread.members.add(id).catch((e: Error) => logger.warn(`add fork member`, e))
   const intro = await thread
     .send({
       content: `${asSubtext(`Reusing context from <#${source.id}>`)}\n${formatEchoReply({ username: author.username, text })}`.slice(0, 2_000),
       allowedMentions: { parse: [] },
       flags: SILENT_MESSAGE_FLAGS,
     })
-    .catch((cause) => new DiscordError({ operation: 'send btw intro', cause }))
+    .catch((cause) => new DiscordError({ operation: 'send fork intro', cause }))
   if (intro instanceof Error) return intro
-  if (agent) {
-    const switched = await switchAgent(bot, { sessionId: forked.id, directory: project.directory, agent, model })
-    if (switched instanceof Error) return switched
-  }
-  if (!agent && model) {
-    const switched = await switchModel(bot, { sessionId: forked.id, model })
-    if (switched instanceof Error) return switched
-  }
+  const switched = await switchForkModel(bot, { sessionId: forked.id, directory: project.directory, agent, model })
+  if (switched instanceof Error) return switched
 
   const sent = await prompt(bot, {
     sessionId: forked.id,
     threadId: thread.id,
     threadName: thread.name,
-    text: btwPrompt({ text, parentSessionId: sourceSessionId, sourceThreadId: source.id, sessionId: forked.id, threadId: thread.id }),
+    text: forkPrompt({ text, parentSessionId: sourceSessionId, sourceThreadId: source.id, sessionId: forked.id, threadId: thread.id }),
     author,
     messageId,
     delivery: 'steer',
@@ -1179,4 +1192,131 @@ export async function forkBtw(
   if (sent instanceof Error) return sent
   void noteWorkerStarted(bot, { sender, sessionId: forked.id, threadId: thread.id, title: thread.name })
   return { threadId: thread.id, sessionId: forked.id }
+}
+
+// The agent or model a fork asked for; without either it keeps the source's.
+async function switchForkModel(
+  bot: Bot,
+  { sessionId, directory, agent, model }: { sessionId: string; directory: string; agent?: string; model?: ModelChoice | null },
+) {
+  if (agent) {
+    const switched = await switchAgent(bot, { sessionId, directory, agent, model })
+    if (switched instanceof Error) return switched
+    return
+  }
+  if (model) return switchModel(bot, { sessionId, model })
+}
+
+// `. btw` and /btw: fork the session (the root, or a btw the user replied to) to answer
+// one side question in the same conversation, as Discord replies to the question
+// (thread-reducer.ts). The source keeps running. No new thread: the fork's copied
+// instructions name the right thread, so its prompt cache stays warm. A Discord reply
+// to one of its messages continues it (btw_messages).
+export async function askBtw(
+  bot: Bot,
+  {
+    source,
+    sessionId: sourceSessionId,
+    text,
+    author,
+    messageId,
+    files = [],
+    agent,
+    model,
+    parentSessionId,
+    sender,
+    echo,
+  }: {
+    source: Conversation
+    // The session to fork: the conversation's root, or one of its btws.
+    sessionId: string
+    text: string
+    author: Author
+    // The question's Discord message (or the /btw reply): the answer replies to it.
+    messageId: string
+    files?: readonly PromptFile[]
+    // Another agent for the btw (/btw agent option, voice message); default keeps the source agent.
+    agent?: string
+    model?: ModelChoice | null
+    parentSessionId?: string
+    sender?: Sender
+    // Shown before the answer when no Discord message holds the question (`kimaki send`).
+    echo?: string
+  },
+): Promise<ConfigError | OpenCodeUnavailableError | OpenCodeError | DiscordError | DbError | { threadId: string; sessionId: string }> {
+  logPrompt({ route: { kind: 'btw', text }, author, target: `btw of ${sourceSessionId} in ${source.id}`, files })
+  const project = await conversationProject(bot, source)
+  if (project instanceof Error) return project
+  if (agent) {
+    const selected = await agentSelection(bot, { directory: project.directory, agent })
+    if (selected instanceof Error) return selected
+  }
+  const forked = await oc(bot, 'session.fork', (client) => client.session.fork({ sessionID: sourceSessionId }))
+  if (forked instanceof Error) return forked
+  const stored = await (async () => {
+    // The fork copied the source's marker: followers and parent stay, a routine's task does not.
+    const { task: _task, taskId: _taskId, ...fields } = readMarker(forked.metadata)?.fields ?? {}
+    const kimaki = {
+      ...fields,
+      source: 'discord',
+      ...cliContext(bot),
+      threadId: source.id,
+      channelId: project.channelId,
+      // The plugin gives it no coordinator role, keep-alives or compaction (plugin/coordinator.ts).
+      btw: true,
+      ...(parentSessionId && { parentSessionId }),
+    }
+    const title = `btw: ${text.replace(/\s+/g, ' ')}`.slice(0, 100)
+    const marked = await oc(bot, 'session.update', (client) => client.session.update({ sessionID: forked.id, title, metadata: { ...forked.metadata, kimaki } }))
+    if (marked instanceof Error) return marked
+    const inserted = await bot.db
+      .insert(schema.btw_sessions)
+      .values({ session_id: forked.id, thread_id: source.id })
+      .catch((cause) => new DbError({ operation: 'insert btw_sessions', cause }))
+    if (inserted instanceof Error) return inserted
+  })()
+  if (stored instanceof Error) {
+    const removed = await oc(bot, 'session.remove', (client) => client.session.remove({ sessionID: forked.id }))
+    if (removed instanceof Error) logger.warn(`discard btw ${forked.id}`, removed)
+    return stored
+  }
+  bot.eventLoop.bindBtw({ threadId: source.id, sessionId: forked.id })
+  logger.log(`btw session ${forked.id} bound to ${source.id}`)
+  const question = discordMessageId(messageId)
+  const recorded = question ? await recordBtwMessage(bot, { messageId: question, sessionId: forked.id }) : undefined
+  if (recorded instanceof Error) return recorded
+  const switched = await switchForkModel(bot, { sessionId: forked.id, directory: project.directory, agent, model })
+  if (switched instanceof Error) return switched
+  const sent = await prompt(bot, {
+    sessionId: forked.id,
+    threadId: source.id,
+    threadName: source.name,
+    text: btwPrompt({ text, parentSessionId: sourceSessionId, sessionId: forked.id }),
+    author,
+    messageId,
+    delivery: 'steer',
+    files,
+    sender,
+    echo,
+  })
+  if (sent instanceof Error) return sent
+  return { threadId: source.id, sessionId: forked.id }
+}
+
+export async function recordBtwMessage(bot: Pick<Bot, 'db'>, { messageId, sessionId }: { messageId: string; sessionId: string }): Promise<DbError | void> {
+  const inserted = await bot.db
+    .insert(schema.btw_messages)
+    .values({ message_id: messageId, session_id: sessionId })
+    .onConflictDoNothing()
+    .catch((cause) => new DbError({ operation: 'insert btw_messages', cause }))
+  if (inserted instanceof Error) return inserted
+}
+
+// The btw session a Discord reply continues: the replied message belongs to a btw of this conversation.
+export async function btwOfReply(bot: Pick<Bot, 'db'>, { messageId, conversationId }: { messageId: string; conversationId: string }): Promise<DbError | string | null> {
+  const row = await bot.db.query.btw_messages
+    .findFirst({ where: { message_id: messageId }, with: { session: true } })
+    .catch((cause) => new DbError({ operation: 'read btw_messages', cause }))
+  if (row instanceof Error) return row
+  return row?.session?.thread_id === conversationId ? row.session_id : null
 }

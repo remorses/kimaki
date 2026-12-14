@@ -11,6 +11,7 @@ A message in a session thread **interrupts the agent at once** and becomes the n
 | Redirect the agent right now                   | a normal message                             |
 | Add a follow-up for after the run finishes     | `message. queue` or [`/queue`](../features/queue) |
 | Ask a side question without disturbing the run | `question. btw` or [`/btw`](../features/btw) |
+| Fork the context into a new thread             | `prompt. fork` (see [btw and fork](../features/btw)) |
 | Run a shell command, no model turn             | `!pnpm test` (see [Shell Commands](../features/shell-commands)) |
 | Run an OpenCode command                        | `/review args` as a message, or its `/<name>-cmd` slash command |
 

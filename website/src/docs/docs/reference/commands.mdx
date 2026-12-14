@@ -24,7 +24,7 @@ Most of these work only inside a **session thread**. `/resume` works only in a *
 | `/new-session prompt files? agent?`    | Start a new OpenCode session. `files` autocompletes project files, comma separated            |
 | `/resume session`                      | Resume an existing OpenCode session in a new thread ([docs](../core-concepts/sessions))       |
 | `/abort`                               | Stop the current run and clear the queue. Also cancels pending questions and running `!` shells |
-| `/btw prompt`                          | Ask something without polluting or blocking the current session ([docs](../features/btw))     |
+| `/btw prompt`                          | Ask a side question: a fork answers here as a reply, the run continues ([docs](../features/btw)) |
 | `/fork`                                | Fork the session from a past user message ([docs](../core-concepts/sessions))                 |
 | `/fork-subagent`                       | Fork a subagent task session into a new thread                                                |
 | `/compact`                             | Compact the session context by summarizing the history                                        |
@@ -93,7 +93,9 @@ Kimaki reads the agents, commands, and skills of your projects from OpenCode and
 | plain message             | Interrupts the current run and sends your message ([docs](../core-concepts/message-handling)) |
 | `!<command>`              | Runs a shell command in the session folder. Does not interrupt the agent ([docs](../features/shell-commands)) |
 | `... . queue` or `... . q` | Queues the message for after the current run ([docs](../features/queue))                 |
-| `... . btw`               | Forks the context into a side thread ([docs](../features/btw))                            |
+| `... . btw`               | A fork answers the side question here, as a reply ([docs](../features/btw))               |
+| `... . fork`              | Forks the context into a new thread with this prompt ([docs](../features/btw))            |
+| reply to a btw answer     | Continues that btw instead of the main session ([docs](../features/btw))                  |
 | `/<command> args`         | Runs an OpenCode command when the project has it, else sends the text as a prompt          |
 | voice message             | Transcribed, then routed like text ([docs](../features/voice))                            |
 | attachment                | Saved locally and sent to OpenCode as a file ([docs](../features/images))                 |
@@ -149,7 +151,7 @@ kimaki [options]
 | `session queue clear`              | clear native queued prompts                                                 | `-s, --session`, `--json`                                    |
 | `session command <name> [...args]` | Run an OpenCode command, skill, or MCP prompt                               | `-s, --session`, `--queue`                                   |
 | `session shell <text>`             | Run shell through the shared session action                                 | `-s, --session`, `--queue`                                   |
-| `session btw <text>`               | Run btw through the shared session action                                   | `-s, --session`, `--queue`                                   |
+| `session btw <text>`               | Ask a side question that a fork answers in the same thread                  | `-s, --session`, `--queue`                                   |
 | `session fork [id]`                | Fork a root or child session into a new thread                              | `--before`, `-n, --name`                                     |
 | `session resume <id>`              | Bind an existing session to a new thread in its project channel             | `-c, --channel`                                              |
 | `session events <id>`              | Print the recorded OpenCode events of a thread as JSONL (root + subagents)  |                                                              |
@@ -175,7 +177,7 @@ kimaki send --channel <channel-id> --prompt 'daily report' --send-at '0 9 * * 1-
 | `-d, --project <path>`     | Project directory of the new thread                                         |
 | `--thread <id>`            | Continue this thread (ID or URL)                                            |
 | `-s, --session <id>`       | Continue this session: session ID, thread ID or thread URL                  |
-| `-p, --prompt <text>`      | Prompt; thread suffixes . queue (. q) and . btw are supported               |
+| `-p, --prompt <text>`      | Prompt; thread suffixes . queue (. q), . btw and . fork are supported       |
 | `-f, --file <path>`        | Attach a local file (repeatable)                                            |
 | `-n, --name <text>`        | Thread name                                                                 |
 | `--agent <name>`           | Agent ID                                                                    |

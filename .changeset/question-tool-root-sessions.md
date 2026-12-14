@@ -2,7 +2,7 @@
 'kimaki': minor
 ---
 
-**Agents can ask questions with OpenCode's `question` tool again, but only in top-level sessions.** A thread's own session, a coordinator, a btw fork or a resumed session can show questions as Discord dropdowns: single choice, multi-select, several questions in one form, and an "Other" answer typed in a modal. Subagents never get the tool, because nobody answers them in Discord. They report open questions to the session that started them.
+**Agents can ask questions with OpenCode's `question` tool again, but only in top-level sessions.** A thread's own session, a coordinator, a `. fork` thread, a btw or a resumed session can show questions as Discord dropdowns: single choice, multi-select, several questions in one form, and an "Other" answer typed in a modal. Subagents never get the tool, because nobody answers them in Discord. They report open questions to the session that started them.
 
 ```
 thread session (root)      ──▶ question tool ──▶ Discord dropdowns ──▶ answer

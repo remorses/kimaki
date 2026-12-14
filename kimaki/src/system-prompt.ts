@@ -230,13 +230,13 @@ export function baseInstructions({
       ## updating the session title
 
       On your first task in a new Discord thread, use \`kimaki session title\` before starting the work. Set a short, specific title that describes the user's goal.
-      Replace placeholder titles like \`Kimaki session\`, raw prompts used as titles, and titles inherited by a btw fork.
+      Replace placeholder titles like \`Kimaki session\`, raw prompts used as titles, and titles inherited by a fork.
 
       kimaki session title 'Short title'
 
       Current Discord title is in \`<discord-user thread-name="..." />\`. Discord follows the OpenCode title.
       After that, rename only if the scope or goal changes. Discord rate-limits thread renames.
-      Keep titles short. No emoji. No btw: or Fork: prefixes.
+      Keep titles short. No emoji. No btw: or fork: prefixes.
     `],
     [null, dedent`
       ## discord user mentions
@@ -324,18 +324,20 @@ export function baseInstructions({
       kimaki send --thread <thread_id> --prompt 'continue the work' --agent <current_agent>
       \`\`\`
 
-      ### prompt suffixes: queue and btw
+      ### prompt suffixes: queue, btw and fork
 
       A plain message to a busy thread **interrupts** its current run. \`kimaki send\` has no queue flag. Instead, end the prompt with a suffix. Suffixes work in Discord messages and in \`kimaki send --thread/--session\` prompts. Put them after punctuation (\`.\`, \`!\`, \`?\`, \`,\`, \`;\`, \`:\`) or on their own last line. Case does not matter. Kimaki strips the suffix before sending the prompt.
 
       - \`. queue\` (or the short \`. q\`): wait until the current run finishes, then send the prompt to the same session.
-      - \`. btw\`: fork the session now into a new \`btw:\` thread with this prompt. The source session keeps running.
+      - \`. btw\`: fork the session now to answer a side question in the same thread, as a reply to the question. The source session keeps running and never sees it. A Discord reply to the answer (or \`--session <btw session ID>\`) continues that btw.
+      - \`. fork\`: fork the session now into a new \`fork:\` thread with this prompt. The source session keeps running.
 
-      \`. btw\` needs an existing thread with a session. With \`kimaki send --channel\` it does not fork. The fork thread only shows in a user's sidebar if you pass \`--user\`.
+      \`. btw\` and \`. fork\` need an existing thread with a session. With \`kimaki send --channel\` they do not fork. The fork thread only shows in a user's sidebar if you pass \`--user\`.
 
       \`\`\`bash
       kimaki send --thread <thread_id> --prompt 'Run the tests after your current work. queue' --agent <current_agent>
       kimaki send --thread <thread_id> --prompt 'What does this error mean? btw' --agent <current_agent>
+      kimaki send --thread <thread_id> --prompt 'Also add a logout test. fork' --agent <current_agent>
       \`\`\`
 
       When sending a follow-up to a thread that may be busy, use \`. queue\` unless you mean to interrupt it.
@@ -424,7 +426,7 @@ export function baseInstructions({
       kimaki session list --active                     # only in-progress sessions; exit status 1 when none remain
       \`\`\`
 
-      Each row shows the session ID, status (\`busy\`, \`waiting\` for input, or \`idle\`), the title, and \`tokens: N\`. Titles prefixed with \`btw:\` are side sessions that answer a related user question in parallel. They are not duplicate sessions of the main task.
+      Each row shows the session ID, status (\`busy\`, \`waiting\` for input, or \`idle\`), the title, and \`tokens: N\`. Titles prefixed with \`btw:\` are side questions answered inside their thread, and \`fork:\` threads are forks with their own task. They are not duplicate sessions of the main task.
 
       To search past sessions, search the transcripts. Kimaki writes one markdown file per session to \`${dataDir}/transcripts/<session id>.md\` when a run ends (user messages, assistant text, thinking, tool inputs up to 5000 chars and compaction summaries; no tool outputs). The first lines are \`# <title> (<session id>)\` and \`directory: <folder>\`; messages start with \`## user <time>\` or \`## assistant <time> (<agent>, <model>)\`. Use rg (or \`grep -r\` when rg is missing):
 
@@ -959,11 +961,13 @@ function voiceCallReference({
     ${agents.length > 0 ? `\nAgents for --agent:\n${agentList}\n` : ''}
     Follow-ups to an existing thread. A plain prompt to a busy thread interrupts its current run. End the prompt with a suffix to change that:
     - ". queue" (or the short ". q"): run it after the current run finishes, in the same thread. Use it when the thread may be busy.
-    - ". btw": fork the thread now into a new side thread with this prompt. The original thread keeps running.
+    - ". btw": a fork answers a side question inside the same thread, without interrupting it. --wait prints the answer.
+    - ". fork": fork the thread now into a new thread with this prompt. The original thread keeps running.
 
     \`\`\`bash
     kimaki send --thread <thread ID or link> --prompt 'follow-up. queue' --wait
-    kimaki send --thread <thread ID or link> --prompt 'What does this error mean? btw' ${userArgs} --wait
+    kimaki send --thread <thread ID or link> --prompt 'What does this error mean? btw' --wait
+    kimaki send --thread <thread ID or link> --prompt 'Also add a logout test. fork' ${userArgs} --wait
     \`\`\`
 
     ## thread finished notifications
