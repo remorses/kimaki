@@ -46,6 +46,19 @@ export default Plugin.define({
       if (parentMarker && typeof parentMarker === 'object' && !Array.isArray(parentMarker) && parentMarker['threadId'] === current.get('threadId')) return marker(session.parentID)
       return current
     }
+    // Root sessions keep the user's question permission. Subagents also inherit the root's
+    // session rules, but nobody answers them in Discord: they get no question tool.
+    async function isKimakiSubagent(sessionID: string) {
+      const session = await ctx.session.get({ sessionID }).catch(() => null)
+      if (!session?.parentID) return false
+      return Boolean(await marker(sessionID))
+    }
+    // The tool list hides it; this also denies calls that reach it another way (Code Mode).
+    await ctx.permission.hook('evaluate', async (event) => {
+      if (event.action !== 'question' || !(await isKimakiSubagent(event.sessionID))) return
+      event.effect = 'deny'
+      event.message = 'Subagents cannot ask the user. Report the open question to the session that started you.'
+    })
     // The prompt hook runs before OpenCode admits the prompt, so changes to its
     // metadata are stored with it and a synthetic message saved here comes first.
     await ctx.session.hook('prompt', async (event) => {
@@ -75,6 +88,8 @@ export default Plugin.define({
       // changes in a session, so the cached prompt prefix stays stable.
       event.system.push({ type: 'text', text: `OpenCode session ID: ${event.sessionID}` })
       if (!(await marker(event.sessionID))) return
+      // Same tools on every request of a session, so the cached prompt prefix stays stable.
+      if (event.tools['question'] && (await isKimakiSubagent(event.sessionID))) delete event.tools['question']
       // The time and the <discord-user> context of each prompt, built from its metadata, so the stored text stays clean for the TUI
       // and other clients. Same metadata, same text on every request: the cached
       // prompt prefix stays stable.

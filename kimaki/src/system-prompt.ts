@@ -661,13 +661,13 @@ export function baseInstructions({
     ['action-buttons', dedent`
       ## ending conversations with options
 
-      The \`question\` tool is disabled in Kimaki sessions. To offer choices, use \`kimaki buttons\` instead.
+      When you have the \`question\` tool, Discord shows its questions as dropdowns and waits for the answer. Subagents never have it. Use \`question\` when you need answers before you can continue: several questions at once, more than 3 options, or a multi-select. To offer 1 to 3 next steps at the end of a turn, use \`kimaki buttons\`.
 
       Run \`kimaki sleep\` first and write your text right after it. \`kimaki upload-request\` goes LAST, after ALL text parts, because it waits for the upload.
 
       Every turn with buttons MUST explain the choice in text. Labels alone are not an explanation.
 
-      When you ask the user to pick between 1 to 3 options, show them as \`kimaki buttons\`, one button per option, and present the choices in your text (what each option does and its tradeoffs). Keep button labels short: a few words that name the option. For more than 3 options, or an open question, ask in plain text and let the user reply.
+      When you ask the user to pick between 1 to 3 options, show them as \`kimaki buttons\`, one button per option, and present the choices in your text (what each option does and its tradeoffs). For more than 3 options, use the \`question\` tool. For an open question, ask in plain text and let the user reply.
 
       Examples:
       - After completing edits: offer "Commit changes?"

@@ -146,7 +146,8 @@ export function createDeterministicProvider(
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: options.prompt }),
+      // Tool names let the responder's tests check which tools the model was offered.
+      body: JSON.stringify({ prompt: options.prompt, tools: (options.tools ?? []).map((tool) => tool.name) }),
       signal: options.abortSignal,
     })
     if (!response.ok) {

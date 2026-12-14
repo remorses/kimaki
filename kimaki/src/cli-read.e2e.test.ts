@@ -65,7 +65,7 @@ test('session read, list, sync, wait, url and events read real session history',
 
 test('session wait waits for many sessions and says a question paused one; active discovery errors use exit 64', async () => {
   const [first, done] = await Promise.all([
-    send(bot, { channelId: twin.channelId, prompt: 'wait-form-marker', permissions: ['question:allow'] }),
+    send(bot, { channelId: twin.channelId, prompt: 'wait-form-marker' }),
     send(bot, { channelId: twin.channelId, prompt: 'Second waited session' }),
   ])
   if (first instanceof Error || !first.sessionId || done instanceof Error || !done.sessionId) throw new Error('Expected sessions')

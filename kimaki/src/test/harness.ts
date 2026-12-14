@@ -68,6 +68,8 @@ export type TestModelRequest = {
   latestUserText: string
   // The whole prompt as JSON: system, history and tool results.
   raw: string
+  // Names of the tools offered to the model.
+  tools: string[]
 }
 
 // The deterministic model, answered in this process: OpenCode's provider POSTs each
@@ -90,8 +92,8 @@ async function startTestModel({
     request.on('data', (chunk: Buffer) => chunks.push(chunk))
     request.on('end', async () => {
       try {
-        const { prompt } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Parameters<typeof resolveResponse>[0]
-        const modelRequest = { latestUserText: getLatestUserText({ prompt }), raw: JSON.stringify(prompt) }
+        const { prompt, tools } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Parameters<typeof resolveResponse>[0] & { tools: string[] }
+        const modelRequest = { latestUserText: getLatestUserText({ prompt }), raw: JSON.stringify(prompt), tools }
         model.requests.push(modelRequest)
         if (beforeResponse) await beforeResponse(modelRequest)
         response.setHeader('content-type', 'application/json')

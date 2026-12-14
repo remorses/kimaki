@@ -58,7 +58,18 @@ const matchers: DeterministicMatcher[] = [
   ...askTurn({ marker: 'ask-other', questions: [COLOR] }),
   ...askTurn({ marker: 'ask-cancel', questions: [COLOR] }),
   ...askTurn({ marker: 'ask-restart', questions: [COLOR] }),
-  ...askTurn({ marker: 'ask-denied', questions: [COLOR] }),
+  ...scriptedTurn({
+    marker: 'ask-child',
+    steps: [{ id: 'call-ask-child', tool: 'subagent', input: { agent: 'helper', description: 'Ask the user', prompt: 'child-asks pick one' } }],
+    finalText: 'parent done',
+  }),
+  // The subagent calls the question tool anyway. No marker in its final text, so the
+  // parent's turn after the subagent result does not match this turn again.
+  ...scriptedTurn({
+    marker: 'child-asks',
+    steps: [{ id: 'call-child-asks', tool: 'question', input: { questions: [COLOR] } }],
+    finalText: 'child finished',
+  }).map((matcher) => ({ ...matcher, priority: (matcher.priority ?? 0) + 100 })),
   { id: 'instead', priority: 500, when: { latestUserTextIncludes: 'instead-marker' }, then: { parts: textParts('did the other thing') } },
 ]
 
@@ -69,7 +80,8 @@ let dataDir: string
 
 beforeAll(async () => {
   dataDir = tempDataDir()
-  ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers }), startTwin()])
+  // `helper` has no question rule of its own (OpenCode's `general` denies it), so only the Kimaki plugin removes the tool.
+  ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers, agents: { helper: { description: 'Test helper', mode: 'subagent' } } }), startTwin()])
   await seedProjectChannel({
     dataDir,
     channelId: twin.channelId,
@@ -113,9 +125,8 @@ async function waitForSelects({ threadId, count }: { threadId: string; count: nu
   })
 }
 
-// Kimaki sessions deny the question tool; `--permission question:allow` turns it back on.
 async function startThread(content: string) {
-  const started = await send(bot, { channelId: twin.channelId, prompt: content, user: [TEST_USER_ID], permissions: ['question:allow'] })
+  const started = await send(bot, { channelId: twin.channelId, prompt: content, user: [TEST_USER_ID] })
   if (started instanceof Error) throw started
   return { id: started.threadId }
 }
@@ -306,23 +317,39 @@ test('a restarted bot shows the pending question again and it still works', asyn
   `)
 })
 
-test('Kimaki sessions hide the question tool by default', async () => {
+test('root sessions have the question tool, their subagents do not', async () => {
   const { discord, channelId } = twin
   const before = new Set((await discord.channel(channelId).getThreads()).map((thread) => thread.id))
-  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'No dropdowns ask-denied' })
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Delegate ask-child' })
   const thread = await discord.channel(channelId).waitForThread({ timeout: 8_000, predicate: (thread) => !before.has(thread.id) })
   await waitForFooter({ discord: twin.discord, threadId: thread.id })
+  await waitFor({
+    label: 'subagent finished',
+    check: async () => server.model.requests.some((request) => request.latestUserText.includes('child-asks') && request.raw.includes('call-child-asks')),
+  })
   expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
-    No dropdowns ask-denied
+    Delegate ask-child
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
-    answers received ask-denied
+    -# ┣ helper **Ask the user**
+
+    parent done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
   const messages = await twin.discord.thread(thread.id).getMessages()
   expect(messages.flatMap(selectsOf)).toEqual([])
-  const sessionId = bot.store.getState().roots[thread.id]!
-  const info = await (await server.client()).session.get({ sessionID: sessionId })
-  expect(info.permissions).toEqual([{ action: 'question', resource: '*', effect: 'deny' }])
+  const offered = (marker: string) => [
+    ...new Set(server.model.requests.filter((request) => request.latestUserText.includes(marker)).map((request) => request.tools.includes('question'))),
+  ]
+  expect({ root: offered('ask-child'), subagent: offered('child-asks') }).toMatchInlineSnapshot(`
+    {
+      "root": [
+        true,
+      ],
+      "subagent": [
+        false,
+      ],
+    }
+  `)
 })
