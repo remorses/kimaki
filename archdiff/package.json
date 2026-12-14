@@ -1,0 +1,77 @@
+{
+  "name": "archdiff",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Architecture diagrams as code: render a repo's architecture.mmd and a colored change diagram of what a diff changed.",
+  "bin": "dist/cli.js",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./src": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./src/*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
+    }
+  },
+  "files": [
+    "src",
+    "dist",
+    "assets",
+    "skills"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/cli.js",
+    "prepublishOnly": "rimraf dist \"*.tsbuildinfo\" && pnpm build",
+    "test": "vitest"
+  },
+  "keywords": [
+    "architecture",
+    "diagram",
+    "mermaid",
+    "diff",
+    "code-review",
+    "agents",
+    "png"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/remorses/kimaki",
+    "directory": "archdiff"
+  },
+  "homepage": "https://github.com/remorses/kimaki",
+  "bugs": "https://github.com/remorses/kimaki/issues",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@iconify-json/lucide": "^1.2.165",
+    "@iconify-json/simple-icons": "^1.2.106",
+    "@resvg/resvg-js": "^2.6.2",
+    "domhandler": "^5.0.3",
+    "errore": "workspace:^",
+    "goke": "^6.20.0",
+    "htmlparser2": "^10.1.0",
+    "pele": "^1.13.0",
+    "postcss": "^8.5.31",
+    "postcss-value-parser": "^4.2.0",
+    "sharp": "^0.34.5",
+    "string-dedent": "^3.0.2",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "rimraf": "^6.0.1"
+  }
+}

@@ -1,0 +1,140 @@
+---
+title: kimakivoice architecture
+---
+flowchart TB
+  %% Baseline for archdiff (archdiff/skills/archdiff/SKILL.md). Change diagrams diff
+  %% against this file: keep node ids stable, never rename them.
+  %% Colors: green people and clients, blue our code, purple third-party services,
+  %% amber persisted state, teal in-memory state, pink API surfaces, red legacy.
+  %% Shapes: ([actor]) [(persisted store)] {{in-memory state}} {decision}. Icons: fa:fa-<lucide or simple-icons name>.
+  %% Layout: layers stack top to bottom with ~~~ so the image stays under 1800px wide.
+  %% stat sqlite tables: rg -c "sqliteTable\(" kimaki/src/schema.ts
+  %% stat cli commands: rg -o "\.command\('" kimaki/src/cli.ts kimaki/src/cli | wc -l
+  %% stat slash commands: rg -o "SlashCommandBuilder\(\)" kimaki/src/slash-commands.ts kimaki/src/commands | wc -l
+  %% stat lock routes: rg -c "^\s+'[a-z]+\.[a-z.-]+':" kimaki/src/lock-routes.ts
+  %% stat website routes: rg -c "^    path: " website/src/server.tsx
+  %% stat postgres models: rg -c "^model " db/schema.prisma
+
+  user["fa:fa-user Discord user<br/>messages, voice, slash commands"]:::green
+  discord["fa:fa-discord Discord API"]:::purple
+  subgraph machine[User's machine]
+    direction TB
+    subgraph botProc[kimaki bot process · Node]
+      direction TB
+      subgraph inPath[Input: Discord and CLI to OpenCode]
+        direction TB
+        ingress["fa:fa-inbox ingress.ts + routes.ts<br/>Discord input to Route"]:::blue
+        slash["fa:fa-square-slash slash commands<br/>31 static + agent, cmd, skill"]:::pink
+        lockApi["fa:fa-plug lock-server.ts HTTP API<br/>32 routes · port 29988"]:::pink
+        convMode{coordinator channel?<br/>yes: channel is one session<br/>no: thread per message}:::blue
+        voice["fa:fa-mic voice.ts<br/>transcribe, pick route"]:::blue
+        scheduler["fa:fa-alarm-clock scheduler.ts + sleeps.ts<br/>routines and wakes"]:::blue
+        sysPrompt["fa:fa-scroll-text system-prompt.ts<br/>agent instructions"]:::blue
+        prompt["fa:fa-send prompt.ts + sessions.ts<br/>steer, queue, create, interrupt"]:::blue
+      end
+      subgraph outPath[Output: OpenCode events to Discord]
+        direction TB
+        ocClient["fa:fa-radio opencode-server.ts<br/>one /api/event stream"]:::blue
+        eventLoop["fa:fa-repeat event-loop.ts<br/>route by sessionID, hydrate"]:::blue
+        reducer["fa:fa-function-square thread-reducer.ts · pure<br/>event + view to view + effects"]:::blue
+        store{{"fa:fa-brain store.ts · zustand · in-memory<br/>roots, sessionThreads, threads,<br/>verbosity, coordinator"}}:::teal
+        coordinator["fa:fa-crown coordinator.ts<br/>session-finished notes"]:::blue
+        effects["fa:fa-pen-line effects.ts<br/>only Discord writer"]:::blue
+      end
+      subgraph startup[Startup]
+        direction LR
+        main["fa:fa-power main.ts<br/>port lock, migrate, login"]:::blue
+        migrations["fa:fa-history migrations.ts<br/>V1 import"]:::red
+      end
+    end
+    subgraph local[Local tools and files]
+      direction LR
+      agentShell(["fa:fa-terminal agent shell<br/>kimaki send, session, sleep"]):::green
+      cli["fa:fa-square-terminal kimaki CLI · goke<br/>46 commands"]:::pink
+      sqlite[("fa:fa-database kimaki.db · SQLite<br/>persisted · 17 tables")]:::amber
+      dataFiles[("fa:fa-files dataDir files · persisted<br/>events jsonl, transcripts, log")]:::amber
+    end
+    subgraph ocProc[OpenCode V2 service · shared]
+      direction LR
+      tui(["fa:fa-monitor OpenCode TUI"]):::green
+      ocServer["fa:fa-bot OpenCode server<br/>agent loop, tools, inbox"]:::purple
+      plugin["fa:fa-puzzle kimaki plugin<br/>hooks gated by metadata.kimaki"]:::blue
+      ocStorage[("fa:fa-database OpenCode storage<br/>persisted")]:::amber
+    end
+  end
+  subgraph hosted[Hosted services]
+    direction LR
+    subgraph fly[fly.io]
+      gateway["fa:fa-flydotio gateway-proxy · Rust<br/>shared bot token to Discord"]:::blue
+      clientMap{{"fa:fa-brain gateway clients<br/>in-memory, swapped every 1s"}}:::teal
+    end
+    subgraph cloudflare[Cloudflare]
+      website["fa:fa-cloudflare website Worker<br/>kimaki.dev · 13 routes"]:::blue
+      clientKv[("fa:fa-key-round client KV cache<br/>persisted")]:::amber
+      slackDo["fa:fa-slack Slack bridge<br/>Durable Object"]:::blue
+    end
+  end
+  subgraph external[Third-party services]
+    direction LR
+    postgres[("fa:fa-planetscale Postgres · PlanetScale<br/>5 models")]:::amber
+    providers["fa:fa-sparkles model providers<br/>Anthropic, OpenAI, Gemini"]:::purple
+    slack["fa:fa-slack Slack API"]:::purple
+    strada["fa:fa-chart-line Strada analytics"]:::purple
+  end
+  subgraph tests[Test harness · vitest]
+    direction LR
+    twin["fa:fa-copy discord-digital-twin<br/>stands in for Discord API"]:::blue
+    detProvider["fa:fa-dices deterministic provider<br/>stands in for model providers"]:::blue
+  end
+
+  user -->|messages| discord
+  discord -->|Gateway events| ingress
+  discord -->|interactions| slash
+  ingress --> convMode
+  ingress -->|voice| voice
+  convMode -->|Route| prompt
+  voice -->|transcript route| prompt
+  slash --> prompt
+  sysPrompt -->|instruction entry| prompt
+  prompt -->|session.prompt, interrupt| ocServer
+  ocServer -->|/api/event SSE| ocClient
+  ocClient --> eventLoop
+  eventLoop -->|fold| reducer
+  reducer -->|effects| effects
+  effects -->|send, edit, typing| discord
+  eventLoop -->|bindings, views| store
+  eventLoop -->|record| dataFiles
+  eventLoop -->|run ended| coordinator
+  coordinator -->|notes| prompt
+  scheduler -->|due routines, wakes| prompt
+  scheduler --> sqlite
+  prompt -->|thread_sessions| sqlite
+  main -->|migrate| sqlite
+  main --> migrations
+  agentShell --> cli
+  cli -->|HTTP| lockApi
+  lockApi --> prompt
+  plugin -->|session.warmup| lockApi
+  tui --> ocServer
+  ocServer -->|hooks| plugin
+  ocServer --> ocStorage
+  ocServer -->|LLM requests| providers
+  voice --> providers
+  ingress -.->|gateway mode| gateway
+  gateway -->|poll| postgres
+  gateway --> clientMap
+  main -->|onboarding| website
+  main --> strada
+  website -->|OAuth upsert| postgres
+  website --> clientKv
+  website --> slackDo
+  slackDo --> slack
+  ingress ~~~ scheduler
+  slash ~~~ sysPrompt
+  inPath ~~~ outPath
+  outPath ~~~ startup
+  botProc ~~~ local
+  local ~~~ ocProc
+  machine ~~~ hosted
+  hosted ~~~ external
+  external ~~~ tests
