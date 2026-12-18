@@ -36,8 +36,8 @@ export function HeroSection() {
             AI coding agents from Discord.
           </h1>
           <p className='mt-5 max-w-[520px] text-[16px] sm:text-[18px] leading-relaxed text-foreground/60 text-balance'>
-            Each channel is a project, each thread is a session. Message your
-            agents from anywhere and come back to finished work.
+            Each channel is a project, each thread is a session. One message
+            can start a whole team of agents, and you come back to finished work.
           </p>
           <InstallCommand />
           <div className='flex items-center justify-center gap-5 mt-4'>

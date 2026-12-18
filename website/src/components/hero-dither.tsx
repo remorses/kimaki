@@ -1,20 +1,21 @@
 /**
- * Mintlify-style dithered dot field behind the homepage hero.
- * Port of DitherContent from mintlify.com/data. Accent color is --primary.
+ * Animated dithered dot field behind the homepage hero.
+ * Started as a port of Mintlify's DitherContent. Dot clouds drift with time-based
+ * noise, cloud cores glow in a blue, light blue and pink palette.
  */
 'use client'
 
 import { useEffect, useRef } from 'react'
 
+type RGB = [number, number, number]
+
 type Dot = {
   x: number
   y: number
-  isGreen: boolean
+  twinkle: boolean
   nextFlipAt: number
   pulseWindows: { startAt: number; endAt: number }[]
 }
-
-type Ripple = { x: number; y: number; time: number }
 
 const PITCH = 14
 const FEATHER = 0.06
@@ -22,8 +23,18 @@ const SCALE = 110
 const THRESHOLD = 0.54
 const BASE_ALPHA_LIGHT = 0.12
 const BASE_ALPHA_DARK = 0.9
-const LIGHT_BASE: [number, number, number] = [0, 0, 0]
-const DARK_BASE: [number, number, number] = [72, 76, 84]
+const LIGHT_BASE: RGB = [0, 0, 0]
+const DARK_BASE: RGB = [72, 76, 84]
+// Gradient the glowing dots sample from, by slow noise.
+const PALETTE: RGB[] = [
+  [102, 136, 255],
+  [40, 214, 255],
+  [120, 228, 255],
+  [190, 140, 255],
+  [255, 102, 214],
+]
+// Drift speeds in noise units per second.
+const DRIFT = { x: 0.07, y: 0.03 }
 
 function hashNoise(x: number, y: number) {
   let n = Math.imul(x, 0x165667b1) + Math.imul(y, 0x27d4eb2f)
@@ -56,44 +67,18 @@ function isDarkMode() {
   return document.documentElement.classList.contains('dark')
 }
 
-function hexToRgb(hex: string): [number, number, number] | null {
-  const value = hex.startsWith('#') ? hex.slice(1) : hex
-  if (!/^[0-9a-fA-F]{6}$/.test(value)) return null
-  return [
-    parseInt(value.slice(0, 2), 16),
-    parseInt(value.slice(2, 4), 16),
-    parseInt(value.slice(4, 6), 16),
-  ]
-}
-
-function readPrimaryRgb(): [number, number, number] {
-  const raw = getComputedStyle(document.documentElement)
-    .getPropertyValue('--primary')
-    .trim()
-  const hexMatch = raw.match(/#([0-9a-fA-F]{6})/)
-  if (hexMatch) {
-    const rgb = hexToRgb(hexMatch[1])
-    if (rgb) return rgb
-  }
-  const fromHex = hexToRgb(raw)
-  if (fromHex) return fromHex
-  const rgb = raw.match(/(\d+)[^\d]+(\d+)[^\d]+(\d+)/)
-  if (rgb) {
-    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])]
-  }
-  return [88, 101, 242]
-}
-
-function mix(
-  a: [number, number, number],
-  b: [number, number, number],
-  t: number,
-): [number, number, number] {
+function mix({ a, b, t }: { a: RGB; b: RGB; t: number }): RGB {
   return [
     a[0] + (b[0] - a[0]) * t,
     a[1] + (b[1] - a[1]) * t,
     a[2] + (b[2] - a[2]) * t,
   ]
+}
+
+function paletteAt(t: number): RGB {
+  const position = clamp01(t) * (PALETTE.length - 1)
+  const index = Math.min(PALETTE.length - 2, Math.floor(position))
+  return mix({ a: PALETTE[index], b: PALETTE[index + 1], t: position - index })
 }
 
 export function HeroDither({ offsetX = 0 }: { offsetX?: number }) {
@@ -107,13 +92,12 @@ export function HeroDither({ offsetX = 0 }: { offsetX?: number }) {
     if (!ctx) return
 
     let dark = isDarkMode()
-    let primary = readPrimaryRgb()
     let width = 0
     let height = 0
     let dots: Dot[] = []
     let frame = 0
     let visible = false
-    let ripples: Ripple[] = []
+    let ripples: { x: number; y: number; time: number }[] = []
     let lastRippleAt = 0
     const reducedMotion = window.matchMedia(
       '(prefers-reduced-motion: reduce)',
@@ -135,19 +119,17 @@ export function HeroDither({ offsetX = 0 }: { offsetX?: number }) {
         Math.min(Math.min(1, x / fade), Math.min(1, (width - x) / fade)),
       )
     }
-    const accentAt = () => primary
-
     const draw = (now: number) => {
       ctx.clearRect(0, 0, width, height)
+      const time = reducedMotion ? 0 : now / 1000
       ripples = ripples.filter((ripple) => now - ripple.time <= 600)
       const base = dark ? DARK_BASE : LIGHT_BASE
       const baseAlpha = dark ? BASE_ALPHA_DARK : BASE_ALPHA_LIGHT
+      const driftX = time * DRIFT.x
+      const driftY = time * DRIFT.y
       for (const dot of dots) {
-        const alpha = edgeY(dot.y) * edgeX(dot.x)
-        if (alpha <= 0) continue
-        const pulsing = dot.pulseWindows.some(
-          (window) => now >= window.startAt && now <= window.endAt,
-        )
+        const edge = edgeY(dot.y) * edgeX(dot.x)
+        if (edge <= 0) continue
         let rippleStrength = 0
         for (const ripple of ripples) {
           const dist = Math.hypot(dot.x - ripple.x, dot.y - ripple.y)
@@ -156,12 +138,26 @@ export function HeroDither({ offsetX = 0 }: { offsetX?: number }) {
             if (next > rippleStrength) rippleStrength = next
           }
         }
-        const lit = Math.max(+!!dot.isGreen, +!!pulsing, rippleStrength)
-        const accent = accentAt()
-        const color = mix(base, accent, lit)
+        const nx = (dot.x + offsetX) / SCALE
+        const ny = dot.y / SCALE
+        const field =
+          0.65 * valueNoise(nx + driftX, ny + driftY) +
+          0.35 * valueNoise(2.3 * nx + 11.7 - 1.4 * driftX, 2.3 * ny + 5.1 + driftY)
+        // Dots fade in and out at the cloud border instead of popping.
+        const presence = Math.max(clamp01((field - THRESHOLD + 0.03) / 0.06), rippleStrength)
+        if (presence <= 0) continue
+        const pulsing = dot.pulseWindows.some(
+          (window) => now >= window.startAt && now <= window.endAt,
+        )
+        const core = 0.85 * smoothstep(clamp01((field - 0.62) / 0.16))
+        const lit = Math.max(core, +dot.twinkle, +pulsing, rippleStrength)
+        const hue = valueNoise(0.004 * dot.x + 0.05 * time + 40, 0.006 * dot.y - 0.03 * time)
+        const accent = paletteAt((hue - 0.2) / 0.6)
+        const color = mix({ a: base, b: accent, t: lit })
         ctx.fillStyle = `rgb(${color[0]}, ${color[1]}, ${color[2]})`
-        ctx.globalAlpha = (baseAlpha + (0.85 - baseAlpha) * lit) * alpha
-        ctx.fillRect(dot.x - 1, dot.y - 1, 2, 2)
+        ctx.globalAlpha = (baseAlpha + (0.9 - baseAlpha) * lit) * edge * presence
+        const half = lit > 0.5 ? 1.25 : 1
+        ctx.fillRect(dot.x - half, dot.y - half, half * 2, half * 2)
       }
       ctx.globalAlpha = 1
     }
@@ -170,7 +166,7 @@ export function HeroDither({ offsetX = 0 }: { offsetX?: number }) {
       for (const dot of dots) {
         dot.pulseWindows = dot.pulseWindows.filter((window) => window.endAt >= now)
         if (now >= dot.nextFlipAt) {
-          dot.isGreen = Math.random() < 0.1
+          dot.twinkle = Math.random() < 0.05
           dot.nextFlipAt = now + 2200 + 3800 * Math.random()
         }
       }
@@ -202,19 +198,10 @@ export function HeroDither({ offsetX = 0 }: { offsetX?: number }) {
       const now = performance.now()
       for (let x = PITCH / 2; x < width; x += PITCH) {
         for (let y = PITCH / 2; y < height; y += PITCH) {
-          const nx = (x + offsetX) / SCALE
-          const ny = y / SCALE
-          if (
-            0.65 * valueNoise(nx, ny) +
-              0.35 * valueNoise(2.3 * nx + 11.7, 2.3 * ny + 5.1) <
-            THRESHOLD
-          ) {
-            continue
-          }
           next.push({
             x,
             y,
-            isGreen: Math.random() < 0.1,
+            twinkle: Math.random() < 0.05,
             nextFlipAt: now + 6000 * Math.random(),
             pulseWindows: [],
           })
@@ -281,7 +268,6 @@ export function HeroDither({ offsetX = 0 }: { offsetX?: number }) {
     intersection.observe(canvas)
     const mutation = new MutationObserver(() => {
       dark = isDarkMode()
-      primary = readPrimaryRgb()
       draw(performance.now())
     })
     mutation.observe(document.documentElement, {

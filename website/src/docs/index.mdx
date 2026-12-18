@@ -1,14 +1,23 @@
 ---
 title: "AI coding agents from Discord"
 sidebarTitle: Home
-description: "Run AI coding agents from Discord. Each channel is a project, each thread is a session. Install Kimaki and start in one command."
+description: "Run AI coding agents from Discord. Each channel is a project, each thread is a session. One message can start a whole team of agents. Install Kimaki in one command."
 icon: home
 hideTitle: true
 ---
 
 import { HeroSection } from '../components/hero-section.tsx'
-import { DiscordPlayground } from '../components/discord-playground.tsx'
-import Readme from '../../../README.md'
+import {
+  HeroDemo,
+  CoordinatorDemo,
+  OutputDemo,
+  CollabDemo,
+  BtwDemo,
+  ForkDemo,
+  ReferencesDemo,
+  QueueDemo,
+  RoutinesDemo,
+} from '../components/discord-demos.tsx'
 
 <Above>
 
@@ -16,12 +25,111 @@ import Readme from '../../../README.md'
 
 </Above>
 
+<HeroDemo />
+
 ## For agents
 
 Before you install Kimaki on a **machine** or into a Discord server, read [Set up Kimaki from an agent](./docs/guides/agent-machine-setup.mdx). Use `npx -y kimaki@latest --gateway`. Do not clone this repo to run the bot.
 
-## Playground
+## How it works
 
-<DiscordPlayground />
+Kimaki connects Discord to [OpenCode](https://opencode.ai) on your machine. Each **channel is a project** folder, each **thread is a session**. You write a message, an agent edits the code, runs commands and answers in Discord.
 
-<Readme />
+```bash
+npx -y kimaki@latest
+```
+
+Setup takes about a minute: install the bot with one click, then pick your projects. You can use your **Claude** and **ChatGPT** subscriptions. See [Models & Subscriptions](./docs/getting-started/subscriptions.mdx).
+
+## A team of agents from one message
+
+The channel itself is a **coordinator**: one long session that splits your request into worker threads. They run in parallel, and you get a ping for each new thread. Open any thread to steer that worker; the coordinator knows what you said there and reports back in the channel when its workers are done.
+
+<CoordinatorDemo />
+
+Use it to parallelize work, or to try **variations** of the same idea side by side. See [Coordinator channels](./docs/features/coordinator.mdx).
+
+## Replies with images, videos and buttons
+
+Agents stream their tool calls as short lines, upload **images** and **videos** to the thread, and ask you to pick with **buttons**. A click sends your choice back to the agent.
+
+<OutputDemo />
+
+See [Images and files](./docs/features/images.mdx).
+
+## Work on it together
+
+A thread is a normal Discord conversation, so teammates can **join it**. Anyone with Kimaki access can steer the agent, and the newest message interrupts it, so it always works on the latest ask. Yes, even when the ask is an argument.
+
+<CollabDemo />
+
+Control who can talk to the bot with the **Kimaki** role. See [Access control](./docs/configuration/access-control.mdx).
+
+## Side questions with `. btw`
+
+End a message with **`. btw`** to ask something while the agent keeps working. A fork of the session answers as a **reply** in the same thread. Reply to that answer to continue the side chat. The main run never sees it.
+
+<BtwDemo />
+
+## Fork into a new thread with `. fork`
+
+End a message with **`. fork`** to split related work off into its **own thread**. The fork keeps the full context and starts at once; the original session keeps going.
+
+<ForkDemo />
+
+See [btw and fork](./docs/features/btw.mdx).
+
+## Mention projects and sessions
+
+Type **`#`** to mention another **project channel** or a **past thread**. The agent reads that session, finds the other project on your machine, and can start work there too. No copy-pasting context between chats.
+
+<ReferencesDemo />
+
+See [Channels & Threads](./docs/core-concepts/channels-threads.mdx).
+
+## Queue the next step with `. queue`
+
+A plain message **interrupts** the agent. End it with **`. queue`** instead and it waits until the current run ends. Kimaki marks it with ⏳ while it waits and ▶️ when it is sent.
+
+<QueueDemo />
+
+See [The queue](./docs/features/queue.mdx) and [Message handling](./docs/core-concepts/message-handling.mdx).
+
+## Routines and sleep: agents that work for days
+
+A **routine** runs a prompt on a schedule (cron or a date). It can start a fresh thread on each run or continue an existing one. Inside a session, the agent can run **`kimaki sleep`** to wait hours for CI, a deploy or a reply, then wake up in the same thread with its full context.
+
+<RoutinesDemo />
+
+See [Routines](./docs/features/routines.mdx) and [Sleeping sessions](./docs/features/sleep.mdx).
+
+## More features
+
+- **[Worktrees](./docs/features/worktrees.mdx)**: `/new-worktree` runs a session in an isolated Git worktree, `/merge-worktree` merges it back.
+- **[Voice messages](./docs/features/voice.mdx)**: record a voice note, Kimaki transcribes it with your file tree for accuracy.
+- **[Voice calls](./docs/features/voice-calls.mdx)**: join the Kimaki voice channel and talk to your agents.
+- **[Diff viewer](./docs/features/diff-viewer.mdx)**: `/diff` makes a shareable URL to review changes from your phone.
+- **[Shell commands](./docs/features/shell-commands.mdx)**: start a message with `!` to run a command in the project folder.
+- **[OpenCode commands](./docs/features/opencode-commands.mdx)**: your commands and skills become Discord slash commands.
+- **[Tunnels](./docs/remote-access/tunnels.mdx)**: open a local dev server on your phone with a public URL.
+- **[Agent switching](./docs/getting-started/model-switching.mdx)**: change model or agent with `/model` or `/<name>-agent`.
+- **[Same sessions in the TUI](./docs/remote-access/opencode-server.mdx)**: every Kimaki session also opens in the OpenCode TUI.
+
+## Battle tested every day
+
+I'm Tommy, the creator of Kimaki. I do **all of my development** through it: every project, every session, straight from Discord, often from my phone. It is the tool I actually use every day.
+
+## Setup
+
+Run the CLI and follow the prompts:
+
+```bash
+npx -y kimaki@latest
+```
+
+- **Gateway mode (default)**: uses Kimaki's shared Discord bot. Click one install link and you are running.
+- **Self-hosted mode**: create your own bot at [discord.com/developers](https://discord.com/developers/applications) for full control of its identity.
+
+Kimaki needs **OpenCode 2** and installs it for you when it is missing. Keep the CLI running: it is the bridge between Discord and your machine.
+
+Next: the [Commands reference](./docs/reference/commands.mdx), [Access control](./docs/configuration/access-control.mdx), [Troubleshooting](./docs/guides/troubleshooting.mdx), and the [Kimaki Discord server](https://discord.gg/qz3hapKcMM) to try the bot.
