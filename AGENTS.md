@@ -29,6 +29,7 @@ read the matching doc **before** starting these tasks. they hold the full proced
 | Strada events, DAU/WAU/MAU, funnels, retention SQL                                  | `docs/strada-product-analytics.md`        |
 | event sourcing patterns and examples                                                | `docs/event-sourcing-for-application-state.md` |
 | reducer fixtures (recorded OpenCode V2 event streams)                               | `docs/opencode-v2-events/`                |
+| abort handling, detached jobs, stop acknowledgement                                 | `docs/abort-stop.md`                      |
 
 # repo architecture
 
@@ -54,6 +55,7 @@ OpenCode events ──▶ opencode-server.ts ──▶ event-loop.ts ──▶ t
 - `channel-sort.ts`: `--sort-channels` (off by default). A user message or interaction moves its channel to the top of this machine's category (`guild_categories`), batched for 10s into one `PATCH /guilds/{id}/channels`. Discord stores the order; no SQLite state.
 - `opencode-server.ts`: finds the OpenCode service, owns the event subscription, installs the plugin shim.
 - `event-loop.ts`: routes events to threads, hydrates after a (re)connect. `thread-reducer.ts`: pure fold of events into a thread view plus effects.
+- `abort.ts`: stops the selected session tree and its detached jobs, drains completion notices, and waits for idle before acknowledging. Slash abort includes all btws; CLI abort of a btw stays scoped to it. Requires OpenCode 2.5.0 for reliable detached Code Mode cancellation.
 - `effects.ts`: the only Discord writer for session output. `format-parts.ts`, `markdown/`: formatting.
 - `lock-server.ts`, `lock-routes.ts`: single-instance lock and the local HTTP API used by CLI subcommands.
 - `cli.ts`, `cli/*.ts`: goke CLI. `plugin/`: code that runs inside the OpenCode process.

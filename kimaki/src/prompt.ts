@@ -172,17 +172,17 @@ async function splitPromptFiles(files: readonly PromptFile[]) {
 
 // Questions and permissions of the thread that wait for the user. `sessionId`: only those of
 // that session and its subagents (a steer of the root leaves a btw's questions alone), else all.
-export async function cancelPendingUi(bot: Bot, { threadId, sessionId }: { threadId: string; sessionId?: string }): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
+export async function cancelPendingUi(bot: Bot, { threadId, sessionId, signal }: { threadId: string; sessionId?: string; signal?: AbortSignal }): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
   if (!bot.opencode.endpoint) return new OpenCodeUnavailableError({ reason: 'not connected' })
   const view = bot.store.getState().threads[threadId]
   if (!view) return
   const tree = sessionId ? sessionTree(view, sessionId) : null
   const owned = (item: { sessionId: string }) => !tree || tree.has(item.sessionId)
   const forms = Object.entries(view.forms).filter(([, form]) => owned(form)).map(([formID, form]) =>
-    oc(bot, 'session.form.cancel', (client) => client.session.form.cancel({ sessionID: form.sessionId, formID })),
+    oc(bot, 'session.form.cancel', (client) => client.session.form.cancel({ sessionID: form.sessionId, formID }, { signal })),
   )
   const permissions = Object.entries(view.permissions).filter(([, request]) => owned(request)).map(([requestID, request]) =>
-    oc(bot, 'permission.reply', (client) => client.permission.reply({ sessionID: request.sessionId, requestID, decision: 'reject' })),
+    oc(bot, 'permission.reply', (client) => client.permission.reply({ sessionID: request.sessionId, requestID, decision: 'reject' }, { signal })),
   )
   // Settled meanwhile by someone else is fine: log and go on.
   for (const result of await Promise.all([...forms, ...permissions])) {
@@ -218,10 +218,10 @@ export async function steer(
   return prompt(bot, { ...input, delivery: 'steer' })
 }
 
-export async function cancelQueuedPrompt(bot: Bot, { threadId, inboxID }: { threadId: string; inboxID: string }) {
+export async function cancelQueuedPrompt(bot: Bot, { threadId, inboxID, signal }: { threadId: string; inboxID: string; signal?: AbortSignal }) {
   const sessionId = rootSession(bot, threadId)
   if (sessionId instanceof Error) return sessionId
-  const result = await oc(bot, 'session.inbox.cancel', (client) => client.session.inbox.cancel({ sessionID: sessionId, inboxID }))
+  const result = await oc(bot, 'session.inbox.cancel', (client) => client.session.inbox.cancel({ sessionID: sessionId, inboxID }, { signal }))
   if (result instanceof Error) return result
 }
 
@@ -229,11 +229,11 @@ export async function cancelQueuedPrompt(bot: Bot, { threadId, inboxID }: { thre
 // removed prompt, so the caller can show what is gone.
 export async function clearQueue(
   bot: Bot,
-  { threadId, position }: { threadId: string; position?: number | null },
+  { threadId, position, signal }: { threadId: string; position?: number | null; signal?: AbortSignal },
 ): Promise<OpenCodeUnavailableError | OpenCodeError | { cleared: string[] }> {
   const sessionId = rootSession(bot, threadId)
   if (sessionId instanceof Error) return sessionId
-  const inbox = await oc(bot, 'session.inbox.list', (client) => client.session.inbox.list({ sessionID: sessionId }))
+  const inbox = await oc(bot, 'session.inbox.list', (client) => client.session.inbox.list({ sessionID: sessionId }, { signal }))
   if (inbox instanceof Error) return inbox
   const queued = inbox.flatMap((item) => (item.type === 'user' && item.delivery === 'queue' ? [item] : []))
   const targets = position ? queued.slice(position - 1, position) : queued
@@ -241,31 +241,13 @@ export async function clearQueue(
   const view = bot.store.getState().threads[threadId]
   const shown = new Map(view ? queuedItems(view).map((item) => [item.inboxID, item.text]) : [])
   for (const item of targets) {
-    const result = await cancelQueuedPrompt(bot, { threadId, inboxID: item.id })
+    const result = await cancelQueuedPrompt(bot, { threadId, inboxID: item.id, signal })
     if (result instanceof Error) return result
   }
   return { cleared: targets.map((item) => shown.get(item.id) ?? stripTurnContext(item.payload.text)) }
 }
 
-// /abort: stop the run and the running btws, drop the queue, cancel pending questions and permissions.
-export async function abort(bot: Bot, { threadId }: { threadId: string }) {
-  const sessionId = rootSession(bot, threadId)
-  if (sessionId instanceof Error) return sessionId
-  await cancelSleep(bot, sessionId)
-  const cleared = await clearQueue(bot, { threadId })
-  if (cleared instanceof Error) return cleared
-  const cancelled = await cancelPendingUi(bot, { threadId })
-  if (cancelled instanceof Error) return cancelled
-  const btws = Object.entries(bot.store.getState().threads[threadId]?.btws ?? {}).flatMap(([id, btw]) => (btw.running ? [id] : []))
-  for (const id of [sessionId, ...btws]) {
-    const interrupted = await interrupt(bot, id)
-    if (interrupted instanceof Error) return interrupted
-  }
-  // interrupt does not stop user shells (`!cmd`): they run in the background.
-  const killed = await killShells(bot, { sessionId })
-  if (killed instanceof Error) return killed
-  return cleared
-}
+export { abort } from './abort.ts'
 
 // An edited queued message: cancel the old item, queue the new text at the end.
 export async function requeueEdited(
@@ -313,15 +295,15 @@ export function shell(bot: Bot, { threadId, sessionId, command }: { threadId: st
 }
 
 // User shells of a session that still run (for /abort).
-async function killShells(bot: Bot, { sessionId }: { sessionId: string }): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
-  const info = await oc(bot, 'session.get', (client) => client.session.get({ sessionID: sessionId }))
+export async function killShells(bot: Bot, { sessionId, signal }: { sessionId: string; signal: AbortSignal }): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
+  const info = await oc(bot, 'session.get', (client) => client.session.get({ sessionID: sessionId }, { signal }))
   if (info instanceof Error) return info
   const location = { directory: info.location.directory }
-  const shells = await oc(bot, 'shell.list', (client) => client.shell.list({ location }))
+  const shells = await oc(bot, 'shell.list', (client) => client.shell.list({ location }, { signal }))
   if (shells instanceof Error) return shells
   const running = shells.data.filter((item) => item.status === 'running' && item.metadata['sessionID'] === sessionId)
   for (const item of running) {
-    const removed = await oc(bot, 'shell.remove', (client) => client.shell.remove({ id: item.id, location }))
+    const removed = await oc(bot, 'shell.remove', (client) => client.shell.remove({ id: item.id, location }, { signal }))
     if (removed instanceof Error) return removed
   }
 }

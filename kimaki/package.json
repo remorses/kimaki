@@ -24,8 +24,8 @@
     "@discordjs/core": "2.5.0",
     "@discordjs/voice": "^0.19.2",
     "@libsql/client": "^0.17.2",
-    "@opencode/client": "2.0.29",
-    "@opencode/plugin": "2.0.29",
+    "@opencode/client": "2.5.0",
+    "@opencode/plugin": "2.5.0",
     "@opentunnel/client": "0.6.0",
     "@resvg/resvg-js": "^2.6.2",
     "@strada.sh/sdk": "^0.10.0",
@@ -33,7 +33,7 @@
     "discord-api-types": "^0.38.40",
     "discord.js": "^14.26.3",
     "drizzle-orm": "1.0.0-beta.22",
-    "effect": "4.0.1",
+    "effect": "4.1.0",
     "errore": "workspace:^",
     "eventsource-parser": "^3.0.6",
     "goke": "^6.18.0",
@@ -54,7 +54,7 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
-    "@opencode/cli": "2.0.29",
+    "@opencode/cli": "2.5.0",
     "@types/mdast": "^4.0.4",
     "@types/node": "^24.3.0",
     "@types/ws": "^8.5.0",

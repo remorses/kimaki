@@ -46,6 +46,8 @@ import { baseInstructions, INSTRUCTION_KEY, type ScheduledRun } from './system-p
 import { createWorktree, isLinkedWorktree, resolveWorkingDirectory } from './worktrees.ts'
 
 const logger = createLogger('SESSIONS')
+const CATALOG_TIMEOUT_MS = 10_000
+const CATALOG_RETRY_MS = 50
 
 type PermissionRules = NonNullable<NonNullable<Parameters<OpenCodeClient['session']['create']>[0]>['permissions']>
 
@@ -205,14 +207,19 @@ async function bindThread(
   logger.log(`session ${sessionId} bound to thread ${threadId}`)
 }
 
-// A cold (or evicted) location answers agent/command/skill.list with an empty
-// catalog until its plugins activate. model.default waits for that activation
-// (server/src/handlers/model.ts awaitPlugins, OpenCode 2.0.29+); integration.list
-// stopped waiting in 2.2.7.
+// OpenCode publishes plugin inventory after the whole activation batch, including catalogs.
 // TODO: drop this once agent/command/skill.list wait too. https://github.com/anomalyco/opencode/issues/51282
 export async function catalogReady(bot: Pick<Bot, 'opencode'>, directory: string) {
-  const ready = await oc(bot, 'model.default', (client) => client.model.default({ location: { directory } }))
-  if (ready instanceof Error) return ready
+  const signal = AbortSignal.timeout(CATALOG_TIMEOUT_MS)
+  while (!signal.aborted) {
+    const plugins = await oc(bot, 'plugin.list', (client) => client.plugin.list({ location: { directory } }, { signal }))
+    if (plugins instanceof Error) return plugins
+    const configured = plugins.data.find((plugin) => plugin.id === 'opencode.config.agent')
+    if (configured?.state.status === 'active') return
+    if (configured?.state.status === 'failed') return new ConfigError({ reason: `OpenCode catalog plugin failed: ${configured.state.error}. Check the OpenCode service logs.` })
+    await sleep(CATALOG_RETRY_MS, undefined, { signal }).catch(() => undefined)
+  }
+  return new ConfigError({ reason: `OpenCode catalogs did not load for ${directory}. Check the OpenCode service logs.` })
 }
 
 // Agents a session may switch to (not subagents, not hidden ones). OpenCode lists

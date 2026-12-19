@@ -804,7 +804,7 @@ function applyTool(context: Context & { event: V2Event; label: string | undefine
       }
       delete draft.tools[key]
       if (event.type === 'session.tool.success' || !render) return
-      if (event.data.error.type === 'aborted' || name === 'question' || name.startsWith('kimaki_')) return
+      if (event.data.error.type === 'aborted' || event.data.metadata?.['interrupted'] === true || name === 'question' || name.startsWith('kimaki_')) return
       toolLine(context, formatToolFailed({ name, message: event.data.error.message, label }))
       return
     }

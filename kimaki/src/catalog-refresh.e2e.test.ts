@@ -123,7 +123,7 @@ test('skill changes write only the changed command; the same catalog writes noth
   expect(writes).toEqual(['POST'])
   const id = (await demo())?.id
 
-  // Same file content again: OpenCode rescans and publishes skill.updated, the commands stay the same.
+  // Changed instructions with the same description: skill.updated, but identical Discord commands.
   const event = new Promise<void>((resolve) => {
     const stop = bot.opencode.subscribe((event) => {
       if (event.type !== 'skill.updated') return
@@ -131,7 +131,7 @@ test('skill changes write only the changed command; the same catalog writes noth
       resolve()
     })
   })
-  fs.writeFileSync(skillFile, skillText('Demo skill'))
+  fs.writeFileSync(skillFile, `${skillText('Demo skill')}\nUpdated instructions.\n`)
   await event
   // Let the pass that the event started finish.
   await new Promise((resolve) => setTimeout(resolve, 300))

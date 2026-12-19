@@ -59,6 +59,8 @@ export function freePort(): Promise<number> {
 // The real native binary. node_modules/.bin/opencode is a sh wrapper that
 // survives SIGTERM and orphans the server.
 export function opencodeBinary(): string {
+  const override = process.env['KIMAKI_TEST_OPENCODE_BINARY']
+  if (override) return override
   const require = createRequire(import.meta.url)
   const packageJsonPath = require.resolve('@opencode/cli/package.json')
   return path.join(path.dirname(packageJsonPath), 'bin/opencode.exe')
@@ -149,6 +151,7 @@ export async function startOpencodeTestServer({
   mcp,
   plugins = [],
   warming,
+  fullCodeMode,
 }: {
   matchers?: DeterministicMatcher[]
   beforeModelResponse?: (request: TestModelRequest) => Promise<void> | void
@@ -165,6 +168,7 @@ export async function startOpencodeTestServer({
   plugins?: string[]
   // OpenCode's own keep-alives (config `warming`), e.g. { interval: '500 millis', duration: '2 seconds' }.
   warming?: { interval?: string; duration?: string }
+  fullCodeMode?: boolean
 } = {}): Promise<OpencodeTestServer> {
   // realpath: macOS tmpdir is /var/... but OpenCode resolves /private/var/...
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'kimaki-e2e-')))
@@ -206,6 +210,7 @@ export async function startOpencodeTestServer({
       plugins: plugins.map((plugin) => pathToFileURL(plugin).href),
       ...(mcp && { mcp }),
       ...(warming && { warming }),
+      ...(fullCodeMode !== undefined && { experimental: { full_codemode: fullCodeMode } }),
     }),
     OPENCODE_DISABLE_PROJECT_CONFIG: '1',
     OPENCODE_DISABLE_MODELS_FETCH: '1',

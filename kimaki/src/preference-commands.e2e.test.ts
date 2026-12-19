@@ -190,7 +190,7 @@ test('/model switches the session model from the next step, /model-variant its t
   expect(await pick({ channelId: thread.id, prefix: 'model:', value: 'deterministic-provider' })).toMatchInlineSnapshot(`
     [
       "Deterministic Provider",
-      "OpenCode Zen",
+      "OpenCode",
     ]
   `)
   expect(await pick({ channelId: thread.id, prefix: 'model:', value: 'deterministic-thinker' })).toMatchInlineSnapshot(`

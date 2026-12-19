@@ -6,10 +6,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 
-import { findOpencodeBinary } from './opencode-server.ts'
+import { findOpencodeBinary, isSupportedVersion } from './opencode-server.ts'
 import { opencodeBinary } from './test/harness.ts'
 
 test('supported binary wins over OpenCode 1, only OpenCode 1 is an error, nothing found is null', async () => {
+  expect(['2.4.0', '2.4.5', '2.5.0', '2.5.1', '0.0.0-dev-1441'].map(isSupportedVersion)).toEqual([false, false, true, true, true])
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kimaki-opencode-bin-'))
   const v1 = path.join(dir, 'opencode')
   fs.writeFileSync(v1, '#!/bin/sh\necho 1.15.5\n', { mode: 0o755 })

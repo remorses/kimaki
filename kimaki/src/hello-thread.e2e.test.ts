@@ -302,6 +302,7 @@ test('/session-id shows the session, thread and attach command; events are recor
       "session.inbox.enqueued",
       "session.instructions.updated",
       "session.step.ended",
+      "session.step.first-token",
       "session.step.started",
       "session.text.ended",
       "session.text.started",

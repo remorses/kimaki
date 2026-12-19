@@ -116,7 +116,7 @@ test('the coordinator stays warm while its worker runs, then compacts', async ()
   await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Start keepwarm-marker' })
   const root = await waitFor({ label: 'coordinator session', check: async () => bot.store.getState().roots[channelId] })
   const worker = await discord.channel(channelId).waitForThread({ predicate: (thread) => thread.name === 'Worker quickjob-marker' })
-  await waitForBotMessageContaining({ discord, threadId: worker.id, text: '*using ' })
+  await discord.thread(worker.id).waitForTypingEvent()
   const client = await server.client()
   await waitFor({ label: 'coordinator idle after dispatch', check: async () => !Object.hasOwn(await client.session.active(), root) })
   const before = keepAlives(root)
@@ -167,7 +167,7 @@ test('a stuck worker stops the warmup at the cap', async () => {
   // request nor a worker-finished wake resets the coordinator's cap.
   const worker = await send(bot, { channelId, prompt: 'stuckjob-marker run' })
   if (worker instanceof Error) throw worker
-  await waitForBotMessageContaining({ discord, threadId: worker.threadId, text: '*using ' })
+  await discord.thread(worker.threadId).waitForTypingEvent()
   const before = keepAlives(root)
   await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Start capped-marker' })
   // The cap ends the warmup while the worker still runs: compaction, no footer in the worker yet.

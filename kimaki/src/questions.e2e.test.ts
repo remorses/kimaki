@@ -25,6 +25,8 @@ import {
   type TestTwin,
 } from './test/harness.ts'
 
+const childGate = Promise.withResolvers<void>()
+
 const COLOR = {
   question: 'Which color do you prefer?',
   header: 'Color',
@@ -53,6 +55,7 @@ function askTurn({ marker, questions }: { marker: string; questions: object[] })
 }
 
 const matchers: DeterministicMatcher[] = [
+  { id: 'child-finished', priority: 500, when: { latestUserTextIncludes: '<background-result kind="subagent"', rawPromptIncludes: 'Delegate ask-child' }, then: { parts: textParts('The child could not ask the user.') } },
   ...askTurn({ marker: 'ask-one', questions: [COLOR] }),
   ...askTurn({ marker: 'ask-two', questions: [COLOR, FRUITS] }),
   ...askTurn({ marker: 'ask-other', questions: [COLOR] }),
@@ -81,7 +84,7 @@ let dataDir: string
 beforeAll(async () => {
   dataDir = tempDataDir()
   // `helper` has no question rule of its own (OpenCode's `general` denies it), so only the Kimaki plugin removes the tool.
-  ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers, agents: { helper: { description: 'Test helper', mode: 'subagent' } } }), startTwin()])
+  ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers, agents: { helper: { description: 'Test helper', mode: 'subagent' } }, beforeModelResponse: (request) => request.latestUserText.includes('child-asks') ? childGate.promise : undefined }), startTwin()])
   await seedProjectChannel({
     dataDir,
     channelId: twin.channelId,
@@ -93,6 +96,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  childGate.resolve()
   await bot?.stop()
   await twin?.stop()
   await server?.stop()
@@ -323,10 +327,12 @@ test('root sessions have the question tool, their subagents do not', async () =>
   await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Delegate ask-child' })
   const thread = await discord.channel(channelId).waitForThread({ timeout: 8_000, predicate: (thread) => !before.has(thread.id) })
   await waitForFooter({ discord: twin.discord, threadId: thread.id })
+  childGate.resolve()
   await waitFor({
     label: 'subagent finished',
     check: async () => server.model.requests.some((request) => request.latestUserText.includes('child-asks') && request.raw.includes('call-child-asks')),
   })
+  await waitForFooter({ discord, threadId: thread.id, count: 2 })
   expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
     Delegate ask-child
@@ -335,6 +341,10 @@ test('root sessions have the question tool, their subagents do not', async () =>
     -# ┣ helper **Ask the user**
 
     parent done
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ 1 bg task*
+    -# helper finished: Ask the user
+
+    The child could not ask the user.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
   const messages = await twin.discord.thread(thread.id).getMessages()

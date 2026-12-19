@@ -21,7 +21,7 @@ import { setChannelAgent, setChannelModel, setGlobalModel, setVerbosity } from '
 import { channelWorktrees, manageWorktree, newWorktree, setAutoWorktrees } from './commands/worktree-commands.ts'
 import { ConfigError, DbError, DiscordError, FilesystemError, OpenCodeUnavailableError } from './errors.ts'
 import { RESTART_EXIT_CODE } from './lock-server.ts'
-import { abort, cancelQueuedPrompt, clearQueue, interrupt, send, shell, upload } from './prompt.ts'
+import { abort, cancelQueuedPrompt, clearQueue, send, shell, upload } from './prompt.ts'
 import { createTask, deleteTask, editTask, runTaskNow } from './scheduler.ts'
 import * as schema from './schema.ts'
 import { channelForDirectory, channelForSession, fork, resume, sessionCwd } from './sessions.ts'
@@ -668,12 +668,7 @@ export const lockRoutes = {
     run: async (bot, input) => {
       const target = localSession(bot, input)
       if (target instanceof Error) return target
-      if (target.btw) {
-        const interrupted = await interrupt(bot, target.btw)
-        if (interrupted instanceof Error) return interrupted
-        return { cleared: [] }
-      }
-      return abort(bot, { threadId: target.threadId })
+      return abort(bot, { threadId: target.threadId, sessionId: target.btw ?? undefined })
     },
   }),
   'session.compact': route({

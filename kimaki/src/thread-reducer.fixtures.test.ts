@@ -111,7 +111,8 @@ test('task-parallel: footer counts a running child after OpenCode detaches its c
 })
 
 test('abort: no error line for the aborted tool, no footer, next turn is normal', () => {
-  const { effects } = replay({ events: loadFixture('abort.events.jsonl') })
+  const events = loadFixture('abort.events.jsonl')
+  const { effects } = replay({ events })
   expect(effectLines(effects)).toMatchInlineSnapshot(`
     [
       "-# » **user:** Run \`sleep 30 && echo never\` with bash, then summarize.",
@@ -126,6 +127,10 @@ test('abort: no error line for the aborted tool, no footer, next turn is normal'
       "-# *main ⋅ 1s ⋅ 6% ⋅ gpt-6-luna#low*",
     ]
   `)
+  const nativeInterrupted = events.map((event) => event.type === 'session.tool.failed'
+    ? { ...event, data: { ...event.data, error: { type: 'tool.execution', message: 'Partial shell output. Command interrupted by the user.' }, metadata: { interrupted: true } } }
+    : event)
+  expect(effectLines(replay({ events: nativeInterrupted }).effects)).toEqual(effectLines(effects))
 })
 
 test('a child found by the parentID walk can be counted without its tool progress events', () => {

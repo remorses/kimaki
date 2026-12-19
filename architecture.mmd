@@ -30,7 +30,7 @@ flowchart TB
         voice["fa:fa-mic voice.ts<br/>transcribe, pick route"]:::blue
         scheduler["fa:fa-alarm-clock scheduler.ts + sleeps.ts<br/>routines and wakes"]:::blue
         sysPrompt["fa:fa-scroll-text system-prompt.ts<br/>agent instructions"]:::blue
-        prompt["fa:fa-send prompt.ts + sessions.ts<br/>steer, queue, create, interrupt"]:::blue
+        prompt["fa:fa-send prompt.ts + sessions.ts + abort.ts<br/>steer, queue, create, stop tree"]:::blue
       end
       subgraph outPath[Output: OpenCode events to Discord]
         direction TB
@@ -96,7 +96,7 @@ flowchart TB
   voice -->|transcript route| prompt
   slash --> prompt
   sysPrompt -->|instruction entry| prompt
-  prompt -->|session.prompt, interrupt| ocServer
+  prompt -->|session.prompt, interrupt, active; experimental.job list/cancel| ocServer
   ocServer -->|/api/event SSE| ocClient
   ocClient --> eventLoop
   eventLoop -->|fold| reducer

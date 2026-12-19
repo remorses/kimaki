@@ -24,6 +24,7 @@ import {
 } from './test/harness.ts'
 
 const matchers: DeterministicMatcher[] = [
+  { id: 'child-finished', priority: 500, when: { latestUserTextIncludes: '<background-result kind="subagent"', rawPromptIncludes: 'Delegate perm-child' }, then: { parts: textParts('Child permission task completed.') } },
   { id: 'after-deny', priority: 500, when: { latestUserTextIncludes: 'after-deny' }, then: { parts: textParts('continued after deny') } },
   ...scriptedTurn({
     marker: 'perm-accept',
@@ -170,15 +171,15 @@ test('Deny stops the run, the next message is answered', async () => {
 test('a subagent permission shows in the parent thread', async () => {
   const thread = await startThread('Delegate perm-child')
   const { message, customId } = await waitForButton({ threadId: thread.id, label: 'Accept Always' })
-  await twin.discord.thread(thread.id).user(TEST_USER_ID).clickButton({ messageId: message.id, customId })
   await waitForFooter({ discord: twin.discord, threadId: thread.id })
+  await twin.discord.thread(thread.id).user(TEST_USER_ID).clickButton({ messageId: message.id, customId })
+  await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 2 })
   expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
     Delegate perm-child
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# ┣ general **Run a guarded command**
-    -# ┣ general ⋅ shell _Child echo_
     **Permission required**
     **From:** \`general\`
     **Type:** \`shell\`
@@ -186,6 +187,18 @@ test('a subagent permission shows in the parent thread', async () => {
     ✓ _Accepted always_
 
     parent done
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ 1 bg task*
+    -# general finished: Run a guarded command
+
+    Child permission task completed.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
+  const root = bot.store.getState().roots[thread.id]!
+  const client = await server.client()
+  const [child] = (await client.session.list({ parentID: root })).data
+  const history = await client.message.list({ sessionID: child!.id })
+  const shell = history.data.flatMap((message) => message.type === 'assistant' ? message.content : []).find((part) => part.type === 'tool' && part.name === 'shell')
+  expect(shell?.type === 'tool' && shell.state.status).toBe('completed')
+  expect(JSON.stringify(shell)).toContain('guarded-child')
+  expect(JSON.stringify(history)).toContain('child done')
 })

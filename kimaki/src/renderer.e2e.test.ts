@@ -1,6 +1,6 @@
 // Phase 2: what a normal turn looks like in Discord. Tool lines with V2 tool
 // names and verbosity, markdown tables and callouts as Components V2, long
-// text split into valid messages, and foreground subagent tool lines.
+// text split into valid messages, and native background subagent completion.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,6 +22,8 @@ import {
   type OpencodeTestServer,
   type TestTwin,
 } from './test/harness.ts'
+
+const childGate = Promise.withResolvers<void>()
 
 const LONG_CODE = Array.from({ length: 80 }, (_, index) => `const value${index} = compute(${index}) // line ${index}`).join(
   '\n',
@@ -101,13 +103,14 @@ const matchers: DeterministicMatcher[] = [
         input: { agent: 'general', description: 'Find markdown files', prompt: 'child-marker list the markdown files' },
       },
     ],
-    finalText: 'The child found notes.md.',
+    finalText: 'Started the file search.',
   }),
   ...scriptedTurn({
     marker: 'child-marker',
     steps: [{ id: 'call-child-shell-1', tool: 'shell', input: { command: 'ls *.md' } }],
     finalText: 'notes.md',
   }).map((matcher) => ({ ...matcher, priority: (matcher.priority ?? 0) + 100 })),
+  { id: 'child-finished', priority: 500, when: { latestUserTextIncludes: '<background-result kind="subagent"', rawPromptIncludes: 'Delegate subagent-marker' }, then: { parts: textParts('The child found notes.md.') } },
 ]
 
 let server: OpencodeTestServer
@@ -117,7 +120,7 @@ let dataDir: string
 
 beforeAll(async () => {
   dataDir = tempDataDir()
-  ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers }), startTwin()])
+  ;[server, twin] = await Promise.all([startOpencodeTestServer({ matchers, beforeModelResponse: (request) => request.latestUserText.includes('child-marker') ? childGate.promise : undefined }), startTwin()])
   await seedProjectChannel({
     dataDir,
     channelId: twin.channelId,
@@ -136,6 +139,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  childGate.resolve()
   await bot?.stop()
   await twin?.stop()
   await server?.stop()
@@ -356,19 +360,33 @@ test('table and callout render as components, long code splits into valid messag
   `)
 })
 
-test('foreground subagent: child tool lines labelled with the agent, one footer', async () => {
+test('native subagent: parent finishes first, child tools stay private, completion resumes the parent', async () => {
   const thread = await runTurn({ channelId: twin.channelId, content: 'Delegate subagent-marker' })
+  childGate.resolve()
+  await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 2 })
   expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
     Delegate subagent-marker
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# ┣ general **Find markdown files**
-    -# ┣ general ⋅ shell _ls \\*.md_
+
+    Started the file search.
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ 1 bg task*
+    -# general finished: Find markdown files
 
     The child found notes.md.
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
+  const root = bot.store.getState().roots[thread.id]!
+  const client = await server.client()
+  const [child] = (await client.session.list({ parentID: root })).data
+  const messages = await client.message.list({ sessionID: child!.id })
+  const shell = messages.data.flatMap((message) => message.type === 'assistant' ? message.content : []).find((part) => part.type === 'tool' && part.name === 'shell')
+  expect(shell?.type === 'tool' && shell.state.status).toBe('completed')
+  expect(JSON.stringify(shell)).toContain('notes.md')
+  const completion = server.model.requests.findLast((request) => request.latestUserText.includes('<background-result kind="subagent"') && request.raw.includes('Delegate subagent-marker'))
+  expect(completion?.latestUserText).toContain('notes.md')
 })
 
 test('channel verbosity text shows only text and edit lines', async () => {

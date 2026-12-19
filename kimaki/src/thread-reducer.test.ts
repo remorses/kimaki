@@ -398,7 +398,7 @@ test('compaction posts the new context size from the next root step', () => {
     created: 0,
     type: 'session.compaction.ended',
     durable: { aggregateID: sessionID, seq: 0, version: 1 },
-    data: { sessionID, reason: 'auto', text: '## Objective', recent: '' },
+    data: { sessionID, reason: 'auto', text: '## Objective' },
   }
   const withCompaction = [...events.slice(0, lastIndex), compacted, ...events.slice(lastIndex)]
   expect(effectLines(replay({ events: withCompaction }).effects).filter((line) => line.includes('compacted'))).toMatchInlineSnapshot(`

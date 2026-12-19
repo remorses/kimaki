@@ -596,9 +596,13 @@ test('a user message interrupts a running kimaki send: the coordinator still kno
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
   const request = server.model.requests.findLast((item) => item.latestUserText.includes('late-marker'))
-  // The note comes before the user message, and it is the only place that names the thread (its ID attribute and the follow-up hint).
+  // Native interrupted shell errors also keep partial stdout. Count the complete start note, not every ID in the request.
   expect(request?.raw).toContain('title=\\"Interrupted task\\" prompt=\\"yours\\">')
-  expect(request?.raw.split(thread.id).length).toBe(3)
+  const notes = await coordinatorNotes(root)
+  const starts = [...notes.history, ...notes.pending].filter((text) => text.startsWith('<session-started') && text.includes(thread.id))
+  expect(starts).toHaveLength(1)
+  expect(starts[0]!.split(thread.id)).toHaveLength(3)
+  expect(request?.raw.split(JSON.stringify(starts[0]).slice(1, -1))).toHaveLength(2)
 })
 
 test('another thread of the channel adds a silent short note; the coordinator reads it at the next prompt', async () => {

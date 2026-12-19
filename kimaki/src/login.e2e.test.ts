@@ -37,7 +37,7 @@ test('/login API key stores an OpenCode credential and makes its provider availa
       "GitHub Copilot",
       "OpenRouter",
       "Vercel AI Gateway",
-      "OpenCode Console",
+      "OpenCode",
       "OpenCode Go",
       "DeepSeek",
       "Tencent TokenHub",
@@ -53,7 +53,7 @@ test('/login API key stores an OpenCode credential and makes its provider availa
       "Amazon Bedrock",
       "Vertex",
       "Azure",
-      "Next page → (2/10)",
+      "Next page → (2/15)",
     ]
   `)
   await user.selectMenu({ messageId: provider.message.id, customId: provider.select.custom_id, values: ['openai'] })
