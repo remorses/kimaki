@@ -287,7 +287,7 @@ test('a worker started with --parent-session gets a thread and wakes the coordin
   const coordinatorMessages = await (await server.client()).message.list({ sessionID: bot.store.getState().roots[channelId]!, order: 'desc', limit: 30 })
   const started = coordinatorMessages.data.flatMap((message) => (message.type === 'synthetic' && message.text.startsWith('<session-started') ? [message.text] : []))
   expect(started.map((text) => text.replaceAll(thread.id, 'worker-thread').replace(/ses_\w+/g, 'ses_worker')).join('\n\n')).toMatchInlineSnapshot(`
-    "<session-started sessionID="ses_worker" threadID="worker-thread" title="Worker task">
+    "<session-started sessionID="ses_worker" threadID="worker-thread" title="Worker task" prompt="yours">
     Your \`kimaki send\` started this thread, also when the command was interrupted or printed nothing. Never start it a second time: send new input to it as a follow-up (kimaki send --thread worker-thread).
     </session-started>"
   `)
@@ -449,7 +449,7 @@ test('a run the user prompts in a worker thread: a silent prompt note, then a si
     },
   })
   expect(notes.map((text) => usageless(text.replaceAll(worker.id, 'worker-thread').replace(/ses_\w+/g, 'ses_worker'))).join('\n\n')).toMatchInlineSnapshot(`
-    "<session-started sessionID="ses_worker" threadID="worker-thread" title="Worker task">
+    "<session-started sessionID="ses_worker" threadID="worker-thread" title="Worker task" prompt="yours">
     Your \`kimaki send\` started this thread, also when the command was interrupted or printed nothing. Never start it a second time: send new input to it as a follow-up (kimaki send --thread worker-thread).
     </session-started>
 
@@ -460,7 +460,7 @@ test('a run the user prompts in a worker thread: a silent prompt note, then a si
     </session-finished>
 
     <thread-prompt sessionID="ses_worker" threadID="worker-thread" title="Worker task" username="tommy" kind="steer">
-    The user sent this message directly in that worker thread, not to you. The worker handles it.
+    The user sent it in Discord, not you. The worker of that thread handles it.
     Also check the logs user-steer-marker
     </thread-prompt>
 
@@ -597,7 +597,7 @@ test('a user message interrupts a running kimaki send: the coordinator still kno
   `)
   const request = server.model.requests.findLast((item) => item.latestUserText.includes('late-marker'))
   // The note comes before the user message, and it is the only place that names the thread (its ID attribute and the follow-up hint).
-  expect(request?.raw).toContain('title=\\"Interrupted task\\">')
+  expect(request?.raw).toContain('title=\\"Interrupted task\\" prompt=\\"yours\\">')
   expect(request?.raw.split(thread.id).length).toBe(3)
 })
 
@@ -614,8 +614,31 @@ test('another thread of the channel adds a silent short note; the coordinator re
     check: async () => (await coordinatorNotes(root)).pending.some((text) => text.includes(started.threadId) && text.includes('prompt="other" wake="false"')) || null,
   })
   // The note has the context size against the model's limit and the local end time.
-  const note = (await coordinatorNotes(root)).pending.find((text) => text.includes(started.threadId)) ?? ''
+  const note = (await coordinatorNotes(root)).pending.find((text) => text.startsWith('<session-finished') && text.includes(started.threadId)) ?? ''
   expect(note).toMatch(/ context="\d+k? \/ [\d.]+[kM]? tokens" duration="[^"]+" ended="\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d" /)
+  // A follow-up from another project's session: not this coordinator, so it learns the prompt too.
+  const threadFooters = (await discord.thread(started.threadId).getMessages()).filter(isFooter).length
+  const followUp = await send(bot, { threadId: started.threadId, prompt: 'side-marker from another project', senderSessionId: 'ses_other_project' })
+  if (followUp instanceof Error) throw followUp
+  await waitForFooter({ discord, threadId: started.threadId, count: threadFooters + 1 })
+  const notes = await waitFor({
+    label: 'notes of the side thread',
+    check: async () => {
+      const found = (await coordinatorNotes(root)).pending.filter((text) => text.includes(started.threadId))
+      return found.filter((text) => text.startsWith('<session-finished')).length === 2 ? found : null
+    },
+  })
+  expect(notes.filter((text) => !text.startsWith('<session-finished')).map((text) => text.replaceAll(started.threadId, 'side-thread').replaceAll(started.sessionId!, 'ses_side')).join('\n\n')).toMatchInlineSnapshot(`
+    "<session-started sessionID="ses_side" threadID="side-thread" title="side-marker check something" username="CLI" kind="steer" prompt="other">
+    \`kimaki send\` outside a session (a terminal, a routine or a button click) started it, not you. Its worker handles this first prompt.
+    side-marker check something
+    </session-started>
+
+    <thread-prompt sessionID="ses_side" threadID="side-thread" title="side-marker check something" username="CLI" kind="steer" senderSessionID="ses_other_project">
+    Session ses_other_project sent it with \`kimaki send\`, not you. The worker of that thread handles it.
+    side-marker from another project
+    </thread-prompt>"
+  `)
   // Not woken: no coordinator run, no new footer in the channel until the user writes.
   expect((await client.session.active())[root]).toBeUndefined()
   expect((await discord.channel(channelId).getMessages()).filter(isFooter)).toHaveLength(footers.length)
@@ -647,6 +670,16 @@ test('a fork of the coordinator is a worker: no coordinator timers', async () =>
   // The fork copied the coordinator role; its own worker role comes after it.
   const roles = await roleTexts(fork.id)
   expect(roles.map((text) => (text.includes('## worker of a coordinator') ? 'worker' : 'coordinator'))).toEqual(['coordinator', 'worker'])
+  // The coordinator never saw this prompt: it gets it as a silent start note.
+  const started = await waitFor({
+    label: 'start note of the fork',
+    check: async () => {
+      const { history, pending } = await coordinatorNotes(bot.store.getState().roots[channelId]!)
+      return [...history, ...pending].find((text) => text.startsWith('<session-started') && text.includes(thread.id)) ?? null
+    },
+  })
+  expect(started).toContain(`kind="fork" forkOf="${channelId}" prompt="other">`)
+  expect(started).toContain('Why that choice btw-marker')
 })
 
 test('a btw in the coordinator channel answers there as a reply: no thread, never the coordinator', async () => {

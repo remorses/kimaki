@@ -30,7 +30,7 @@ import {
   type ModelChoice,
   type PromptFile,
 } from './bot.ts'
-import { noteWorkerStarted } from './coordinator.ts'
+import { noteSessionStarted } from './coordinator.ts'
 import { ConfigError, DbError, DiscordError, OpenCodeError, OpenCodeUnavailableError } from './errors.ts'
 import { asSubtext, SILENT_MESSAGE_FLAGS } from './format-parts.ts'
 import { createLogger } from './logger.ts'
@@ -721,7 +721,7 @@ export async function startSession(
     ? await prompt(bot, { ...base, text: route.text, delivery: 'steer' })
     : await runInSession(bot, { ...base, directory, route })
   if (sent instanceof Error) return sent
-  void noteWorkerStarted(bot, { sender, sessionId: session.id, threadId: thread.id, title: threadName })
+  void noteSessionStarted(bot, { sender, channelId, sessionId: session.id, threadId: thread.id, title: threadName, text, username: author.username, kind: route.kind })
   return { threadId: thread.id, sessionId: session.id }
 }
 
@@ -1190,7 +1190,17 @@ export async function forkWithPrompt(
     sender,
   })
   if (sent instanceof Error) return sent
-  void noteWorkerStarted(bot, { sender, sessionId: forked.id, threadId: thread.id, title: thread.name })
+  void noteSessionStarted(bot, {
+    sender,
+    channelId: project.channelId,
+    sessionId: forked.id,
+    threadId: thread.id,
+    title: thread.name,
+    text,
+    username: author.username,
+    kind: 'fork',
+    forkOf: source.id,
+  })
   return { threadId: thread.id, sessionId: forked.id }
 }
 

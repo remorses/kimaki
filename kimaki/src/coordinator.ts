@@ -15,10 +15,11 @@
 //   A silent note (`wake="false"`) starts no generation: the user already saw the answer, and
 //   the coordinator would only reply IDLE. It reaches the history with the next prompt.
 //
-//   user prompt in a thread ─▶ silent <thread-prompt> note right away, so the coordinator
-//                              knows every message the user sends to its workers
+//   prompt in a thread, not from this coordinator ─▶ silent <thread-prompt> note right away
+//   new thread, not from this coordinator          ─▶ silent <session-started prompt="other"> with its first prompt
+//     (a person, another project's session, a routine: the coordinator knows every prompt of its threads)
 //
-//   coordinator's `kimaki send` starts a thread ─▶ silent <session-started> note right away, so the
+//   coordinator's `kimaki send` starts a thread ─▶ silent <session-started prompt="yours"> right away, so the
 //                              coordinator knows the thread when the command output is lost
 //
 // Who sent the prompt is in its metadata (`sender`, prompt.ts), read from the
@@ -177,7 +178,7 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   // It gets the answer only of runs it prompted; a run the user steered in the thread or a
   // routine started only says that it ended.
   const sentBy = sender?.sessionId ? await coordinatorOf(bot, sender.sessionId) : null
-  const target = sentBy ?? (isCoordinatorChannel(bot, channelId) ? bot.store.getState().roots[channelId] : undefined)
+  const target = sentBy ?? channelCoordinator(bot, channelId)
   if (!target || target === run.sessionId) return
   if (sender?.waitUntil !== undefined && Date.now() < sender.waitUntil && (await isWaiting(bot, target))) return
   const state = run.error ? 'error' : 'completed'
@@ -200,7 +201,7 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   const text = [
     open,
     // A run the coordinator did not ask for has no answer here: its prompt already reached the
-    // coordinator as a <thread-prompt> note, and the answer is one `kimaki session read` away.
+    // coordinator as a <thread-prompt> or <session-started> note, and the answer is one `kimaki session read` away.
     ...(run.error ? [cut(run.error, WAKE_ANSWER_CHARS)] : answered ? [cut(finalAnswer(messages) ?? 'Finished without a text answer.', WAKE_ANSWER_CHARS)] : []),
     `More: kimaki session read ${run.sessionId}`,
     run.error
@@ -227,64 +228,113 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   logger.log(`${wake ? 'woke' : 'noted'} coordinator ${target}: ${run.sessionId} ${state}`)
 }
 
-// A person wrote to a worker thread directly (a reply, a steer, /queue, a voice message):
-// the coordinator gets the prompt as a silent note at once (delivered at its next step).
+// The coordinator of a project channel in coordinator mode.
+function channelCoordinator(bot: Bot, channelId: string): string | undefined {
+  return isCoordinatorChannel(bot, channelId) ? bot.store.getState().roots[channelId] : undefined
+}
+
+// The prompt came from this coordinator (or its subagent): it knows the prompt already.
+async function sentByCoordinator(bot: Bot, { sender, coordinator }: { sender: Sender | undefined; coordinator: string }): Promise<boolean> {
+  const id = sender?.sessionId
+  return id !== undefined && (await coordinatorOf(bot, id)) === coordinator
+}
+
+// Who sent a prompt the coordinator did not send: a person in Discord, another session
+// (another project, a worker) or `kimaki send` outside any session.
+function promptOrigin(sender: Sender | undefined, verb: 'sent' | 'started'): string {
+  if (sender?.sessionId) return `Session ${sender.sessionId} ${verb} it with \`kimaki send\`, not you.`
+  if (sender) return `\`kimaki send\` outside a session (a terminal, a routine or a button click) ${verb} it, not you.`
+  return `The user ${verb} it in Discord, not you.`
+}
+
+// A silent note: it starts no coordinator run and reaches its history with the next prompt.
+async function addSilentNote(
+  bot: Bot,
+  { target, text, description, metadata }: { target: string; text: string; description: string; metadata: Record<string, string> },
+): Promise<void> {
+  const sent = await oc(bot, 'session.synthetic', (client) => client.session.synthetic({ sessionID: target, text, description, metadata, resume: false }))
+  if (sent instanceof Error) return logger.warn(`${metadata['source']} of ${metadata['sessionID']} to ${target}`, sent)
+  logger.log(`noted ${metadata['source']} of ${metadata['sessionID']} in coordinator ${target}`)
+}
+
+// Someone other than the coordinator wrote to a worker thread (a person in Discord, another
+// project's session, a routine): the coordinator gets the prompt as a silent note at once.
 // Runs interrupted by the next message never end with a note, so this is the only record of them.
 export async function noteThreadPrompt(
   bot: Bot,
-  { sessionId, threadId, threadName, text, username, kind }: { sessionId: string; threadId: string; threadName: string; text: string; username: string; kind: Route['kind'] },
+  { sessionId, threadId, threadName, text, username, kind, sender }: { sessionId: string; threadId: string; threadName: string; text: string; username: string; kind: Route['kind']; sender: Sender | undefined },
 ): Promise<void> {
   if (!coordinatorModeUsed(bot)) return
   const channelId = await channelOfThread(bot, threadId)
   // Prompts in the coordinator channel itself are the coordinator's own conversation.
-  if (!channelId || channelId === threadId || !isCoordinatorChannel(bot, channelId)) return
-  const target = bot.store.getState().roots[channelId]
-  if (!target || target === sessionId) return
+  if (!channelId || channelId === threadId) return
+  const target = channelCoordinator(bot, channelId)
+  if (!target || target === sessionId || (await sentByCoordinator(bot, { sender, coordinator: target }))) return
+  const from = sender?.sessionId ? ` senderSessionID="${sender.sessionId}"` : ''
   const note = [
-    `<thread-prompt sessionID="${sessionId}" threadID="${threadId}" title="${escapeAttribute(threadName)}" username="${escapeAttribute(username)}" kind="${kind}">`,
-    'The user sent this message directly in that worker thread, not to you. The worker handles it.',
+    `<thread-prompt sessionID="${sessionId}" threadID="${threadId}" title="${escapeAttribute(threadName)}" username="${escapeAttribute(username)}" kind="${kind}"${from}>`,
+    `${promptOrigin(sender, 'sent')} The worker of that thread handles it.`,
     cut(text, THREAD_PROMPT_CHARS),
     '</thread-prompt>',
   ].join('\n')
-  const sent = await oc(bot, 'session.synthetic', (client) =>
-    client.session.synthetic({
-      sessionID: target,
-      text: note,
-      description: `${username} wrote in ${threadName}`,
-      metadata: { source: 'kimaki-thread-prompt', sessionID: sessionId, threadID: threadId },
-      resume: false,
-    }),
-  )
-  if (sent instanceof Error) return logger.warn(`thread prompt of ${sessionId} to ${target}`, sent)
-  logger.log(`noted thread prompt of ${sessionId} in coordinator ${target}`)
+  await addSilentNote(bot, {
+    target,
+    text: note,
+    description: `${username} wrote in ${threadName}`,
+    metadata: { source: 'kimaki-thread-prompt', sessionID: sessionId, threadID: threadId },
+  })
 }
 
-// A coordinator's `kimaki send` started a new thread (a worker or a btw fork). The command prints
-// the thread too, but a user message interrupts the coordinator's shell call and that output is
-// lost: without this note the coordinator started the same worker a second time.
-export async function noteWorkerStarted(
+// A new thread session got its first input (`kimaki send`, /new-session, `. new`, a fork, a routine).
+// - The coordinator whose `kimaki send` started it gets proof that the thread exists: a user message
+//   interrupts that shell call and its output is lost, and it started the same worker a second time.
+// - The coordinator of the thread's channel, when it did not start it, gets the first prompt like a
+//   <thread-prompt>: later prompts come as <thread-prompt> notes, so it knows every prompt of its threads.
+export async function noteSessionStarted(
   bot: Bot,
-  { sender, sessionId, threadId, title }: { sender: Sender | undefined; sessionId: string; threadId: string; title: string },
+  {
+    sender,
+    channelId,
+    sessionId,
+    threadId,
+    title,
+    text,
+    username,
+    kind,
+    forkOf,
+  }: { sender: Sender | undefined; channelId: string; sessionId: string; threadId: string; title: string; text: string; username: string; kind: Route['kind']; forkOf?: string },
 ): Promise<void> {
-  if (!sender?.sessionId || !coordinatorModeUsed(bot)) return
-  const target = await coordinatorOf(bot, sender.sessionId)
-  if (!target || target === sessionId) return
-  const note = [
-    `<session-started sessionID="${sessionId}" threadID="${threadId}" title="${escapeAttribute(title)}">`,
-    `Your \`kimaki send\` started this thread, also when the command was interrupted or printed nothing. Never start it a second time: send new input to it as a follow-up (kimaki send --thread ${threadId}).`,
-    '</session-started>',
-  ].join('\n')
-  const sent = await oc(bot, 'session.synthetic', (client) =>
-    client.session.synthetic({
-      sessionID: target,
-      text: note,
+  if (!coordinatorModeUsed(bot)) return
+  const sentBy = sender?.sessionId ? await coordinatorOf(bot, sender.sessionId) : null
+  const ids = `sessionID="${sessionId}" threadID="${threadId}" title="${escapeAttribute(title)}"`
+  const metadata = { source: 'kimaki-session-started', sessionID: sessionId, threadID: threadId }
+  if (sentBy && sentBy !== sessionId) {
+    await addSilentNote(bot, {
+      target: sentBy,
+      text: [
+        `<session-started ${ids} prompt="yours">`,
+        `Your \`kimaki send\` started this thread, also when the command was interrupted or printed nothing. Never start it a second time: send new input to it as a follow-up (kimaki send --thread ${threadId}).`,
+        '</session-started>',
+      ].join('\n'),
       description: `${title} started`,
-      metadata: { source: 'kimaki-session-started', sessionID: sessionId, threadID: threadId },
-      resume: false,
-    }),
-  )
-  if (sent instanceof Error) return logger.warn(`start of ${sessionId} to ${target}`, sent)
-  logger.log(`noted start of ${sessionId} in coordinator ${target}`)
+      metadata,
+    })
+  }
+  const target = channelCoordinator(bot, channelId)
+  if (!target || target === sessionId || target === sentBy) return
+  const fork = forkOf ? ` forkOf="${forkOf}"` : ''
+  const from = sender?.sessionId ? ` senderSessionID="${sender.sessionId}"` : ''
+  await addSilentNote(bot, {
+    target,
+    text: [
+      `<session-started ${ids} username="${escapeAttribute(username)}" kind="${kind}"${fork}${from} prompt="other">`,
+      `${promptOrigin(sender, 'started')} Its worker handles this first prompt.`,
+      cut(text, THREAD_PROMPT_CHARS),
+      '</session-started>',
+    ].join('\n'),
+    description: `${username} started ${title}`,
+    metadata,
+  })
 }
 
 // No channel in coordinator mode: no note to send, so no OpenCode reads.

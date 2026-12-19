@@ -487,9 +487,10 @@ export async function dispatch(
     userId: author.id,
   })
   if (marked instanceof Error) return marked
-  // A person wrote in a worker thread: its coordinator learns about it now, without waking (the run's end wakes it).
-  if (!sender && !btw && conversation.isThread() && route.kind !== 'new-session') {
-    void noteThreadPrompt(bot, { sessionId, threadId: conversation.id, threadName: conversation.name, text: routeText(route), username: author.username, kind: route.kind })
+  // Input to a worker thread: its coordinator learns about it now, without waking (the run's end wakes it).
+  // A new session or a fork reaches it as a <session-started> note instead (sessions.ts).
+  if (!btw && conversation.isThread() && route.kind !== 'new-session' && route.kind !== 'fork') {
+    void noteThreadPrompt(bot, { sessionId, threadId: conversation.id, threadName: conversation.name, text: routeText(route), username: author.username, kind: route.kind, sender })
   }
   switch (route.kind) {
     case 'btw':

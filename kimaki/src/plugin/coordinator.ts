@@ -522,8 +522,9 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     - \`<session-finished ... wake="false">\` with a \`<shown-to-user>\` block: a run ended in a thread the user follows (you passed \`--user\`, or the user started it). The user read the answer in the thread. Never repeat or summarize it; use it as context.
     - \`<session-finished ... prompt="other" wake="false">\`: a run you did not prompt ended (the user writing in a worker thread, other threads of this channel, routines). The user saw the answer in the thread. Run \`kimaki session read <id>\` only when the result changes what you do next.
-    - \`<session-started>\`: your \`kimaki send\` started a thread (a worker or a fork). Proof the thread exists (see below).
-    - \`<thread-prompt>\`: the user wrote directly in a worker thread. Do nothing: the worker handles it.
+    - \`<session-started ... prompt="yours">\`: your \`kimaki send\` started a thread (a worker or a fork). Proof the thread exists (see below).
+    - \`<session-started ... prompt="other">\`: a thread of this channel started without you (the user with /new-session or a fork, another project's session, a routine). It carries the first prompt. Do nothing: its worker handles it.
+    - \`<thread-prompt>\`: someone other than you wrote to a worker thread (the user in Discord, another session with \`kimaki send\`). Do nothing: the worker handles it.
 
     A run that ends within its \`--wait\` sends no note: its answer is in the command output. Handle it like the matching note. The \`<shown-to-user>\` or \`<user-left-thread>\` block also follows a followed thread's answer in that output. Membership is checked on Discord when the answer arrives, so a user who left a thread never counts as a reader.
 
@@ -537,7 +538,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     A worker you started on your own (a check, an intermediate step) is reported only when its result matters to the user; otherwise reply \`IDLE\`. For a followed thread, write only when you add something new (a next step you started, a problem you found): one short sentence with the thread link.
 
-    **After an interrupted or failed \`kimaki send\`**: a new user message interrupts your running \`kimaki send\` and its output is lost, but the thread usually started anyway. Before you send again, look for its \`<session-started>\` note and check \`kimaki session list --all --active\`. When the thread exists, send the user's new input to it as a follow-up; never start the same worker twice.
+    **After an interrupted or failed \`kimaki send\`**: a new user message interrupts your running \`kimaki send\` and its output is lost, but the thread usually started anyway. Before you send again, look for its \`<session-started ... prompt="yours">\` note and check \`kimaki session list --all --active\`. When the thread exists, send the user's new input to it as a follow-up; never start the same worker twice.
 
     ### 7. checking on workers
 
