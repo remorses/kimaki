@@ -25,8 +25,13 @@ import {
   type TestTwin,
 } from './test/harness.ts'
 
+// Over Discord's 2000 chars: the btw answer continues in a second reply.
+const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Line ${index + 1} of the long side answer, padded with words so the answer outgrows one message.`).join('\n')
+
 const matchers: DeterministicMatcher[] = [
   slowTextMatcher({ marker: 'slow-marker', text: 'slow-done', delayMs: 2_000 }),
+  slowTextMatcher({ marker: 'placeholder-marker', text: 'late side answer', delayMs: 1_000 }),
+  { id: 'long', priority: 50, when: { latestUserTextIncludes: 'long-marker' }, then: { parts: textParts(LONG_ANSWER) } },
   { id: 'side', priority: 50, when: { latestUserTextIncludes: 'side-marker' }, then: { parts: textParts('side answer') } },
   { id: 'follow', priority: 50, when: { latestUserTextIncludes: 'follow-marker' }, then: { parts: textParts('follow answer') } },
   { id: 'again', priority: 50, when: { latestUserTextIncludes: 'again-marker' }, then: { parts: textParts('again answer') } },
@@ -145,6 +150,14 @@ test('. btw answers as a reply in the same thread while the run continues; repli
   const info = await (await server.client()).session.get({ sessionID: btw })
   expect(info.title).toBe('btw: What is 2+2 side-marker')
   expect(info.metadata?.['kimaki']).toMatchObject({ threadId: source.id, btw: true, dataDir, lockPort: expect.any(Number) })
+  // Its answers are in Discord, so OpenCode clients do not show the btw unread.
+  await waitFor({
+    label: 'btw marked viewed',
+    check: async () => {
+      const latest = await (await server.client()).session.get({ sessionID: btw })
+      return latest.time.idle !== undefined && latest.time.viewed === latest.time.idle
+    },
+  })
 })
 
 test('. fork forks into a new thread while the source run continues', async () => {
@@ -237,4 +250,59 @@ test('/btw answers as a reply to its echo, with the picked agent', async () => {
   `)
   const info = await (await server.client()).session.get({ sessionID: await btwSessionOf(source.id) })
   expect(info.agent).toBe('plan')
+})
+
+test('a btw posts a placeholder reply at once, edits it into the answer, and continues a long answer in more replies', async () => {
+  const { discord, channelId } = twin
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Live answers' })
+  const source = await discord.channel(channelId).waitForThread({ timeout: 8_000, predicate: (thread) => thread.name === 'Live answers' })
+  await waitForFooter({ discord, threadId: source.id })
+  const user = discord.thread(source.id).user(TEST_USER_ID)
+
+  await user.sendMessage({ content: 'Slow side question placeholder-marker. btw' })
+  const placeholder = await waitForBotMessageContaining({ discord, threadId: source.id, text: 'starting side chat' })
+  expect(await discord.thread(source.id).text({ showReplies: true })).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Live answers
+    --- from: assistant (TestBot)
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    ok
+    -# *main ⋅ Ns ⋅ deterministic-v2*
+    --- from: user (tommy)
+    Slow side question placeholder-marker. btw
+    --- from: assistant (TestBot)
+    [reply to tommy: Slow side question placeholder-marker. b]
+    -# starting side chat..."
+  `)
+  const edited = await waitFor({
+    label: 'placeholder edited into the answer',
+    check: async () => (await discord.thread(source.id).getMessages()).find((message) => message.id === placeholder.id && message.edited_timestamp),
+  })
+  expect(edited.content).toBe('late side answer')
+  expect(await discord.thread(source.id).text({ showReplies: true })).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Live answers
+    --- from: assistant (TestBot)
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    ok
+    -# *main ⋅ Ns ⋅ deterministic-v2*
+    --- from: user (tommy)
+    Slow side question placeholder-marker. btw
+    --- from: assistant (TestBot)
+    [reply to tommy: Slow side question placeholder-marker. b]
+    late side answer"
+  `)
+
+  const question = await user.sendMessage({ content: 'Long side question long-marker. btw' })
+  await waitForBotMessageContaining({ discord, threadId: source.id, text: 'Line 40 of the long side answer' })
+  // Every message of the answer is a reply to the question.
+  const answer = (await discord.thread(source.id).getMessages()).filter((message) => message.message_reference?.message_id === question.id)
+  expect(answer.map((message) => message.content.length)).toMatchInlineSnapshot(`
+    [
+      1992,
+      1478,
+    ]
+  `)
+  // The split may end a message with a line break.
+  expect(answer.map((message) => message.content).join('\n').replace(/\n+/g, '\n')).toBe(LONG_ANSWER)
 })

@@ -499,7 +499,7 @@ test('coordinator: a prompt reply goes to its Discord message, a queued one gets
   expect(thread.filter((effect) => effect.type === 'markdown').map((effect) => effect.replyTo)).toEqual([null, null, null])
 })
 
-test('btw: each answer replies to the prompt it runs, no banner, tool lines, acks or footer; the root is untouched', () => {
+test('btw: each prompt gets a placeholder reply at once, edited into its answer; no banner, tool lines, acks or footer; the root is untouched', () => {
   let next = 101
   const events = loadFixture('queue-plain.events.jsonl').map((event): V2Event => {
     if (event.type !== 'session.inbox.enqueued' || event.data.item.type !== 'user') return event
@@ -514,17 +514,49 @@ test('btw: each answer replies to the prompt it runs, no banner, tool lines, ack
   const result = replay({ events, view })
   expect(effectLines(result.effects)).toMatchInlineSnapshot(`
     [
+      "[live reply to 101] -# starting side chat...",
       "[typing on]",
-      "[btw] [reply to 101] Done.",
-      "[btw] [reply to 102] apple",
+      "[live reply to 102] -# starting side chat...",
       "-# » **CLI:** cherry please",
-      "[btw] cherry",
+      "[live] -# starting side chat...",
+      "[live reply to 101] Done.",
+      "[live final reply to 101] Done.",
+      "[live reply to 102] apple",
+      "[live final reply to 102] apple",
+      "[live] cherry",
       "[typing off]",
+      "[live final] cherry",
     ]
   `)
   expect(result.view.btws[btw]).toMatchObject({ running: false, pending: {} })
+  // Like the root, the btw is marked viewed when its run ends, so OpenCode clients show it read.
+  expect(result.effects.filter((effect) => effect.type === 'viewed').map((effect) => effect.sessionId)).toEqual([btw])
   expect(result.view.turn).toBe(null)
   expect(result.view.bannerPending).toBe(true)
+})
+
+test('btw: a failed run turns the placeholder into the error line', () => {
+  const events = loadFixture('abort.events.jsonl')
+  const btw = rootSessionId(events)
+  const interrupted = events.findIndex((event) => event.type === 'session.execution.interrupted')
+  const started = events.find((event) => event.type === 'session.execution.started')!
+  const failed: V2Event = {
+    id: 'evt_failed',
+    created: started.created + 1_000,
+    type: 'session.execution.failed',
+    durable: { aggregateID: btw, seq: 99, version: 1 },
+    data: { sessionID: btw, error: { type: 'provider.error', message: 'rate limited by provider' } },
+  }
+  const view = emptyView({ sessionId: 'ses_root', channelId: 'channel', directory: '/project', isNew: false, coordinator: false, btws: [btw] })
+  expect(effectLines(replay({ events: [...events.slice(0, interrupted), failed], view }).effects)).toMatchInlineSnapshot(`
+    [
+      "-# » **user:** Run \`sleep 30 && echo never\` with bash, then summarize.",
+      "[live] -# starting side chat...",
+      "[typing on]",
+      "[typing off]",
+      "[live final] -# ✗ btw failed: rate limited by provider",
+    ]
+  `)
 })
 
 test('snapshot marks an item promoted while disconnected as started, without an echo', () => {

@@ -8,6 +8,11 @@
 // (per thread), `edit` with the same key replaces them and forgets the key.
 // An edit for a key this process never showed (posted before a restart) does nothing.
 //
+// Live answers (btw): `live` posts its text under a key, later ones with the same
+// key edit those messages and post more replies when the text outgrows them.
+// Queued live effects of one key collapse into the last, so a slow Discord
+// gets one edit with the latest text, not every step.
+//
 // When Discord is slower than the event stream, effects pile up in the
 // queue; consecutive bot lines (footers included) are then merged into one
 // message (≤ 2000 chars) so a burst of tool lines does not hit the 5 msg / 5s
@@ -20,6 +25,7 @@ import {
   ComponentType,
   MessageFlags,
   type APIMessageTopLevelComponent,
+  type MessageEditOptions,
   type Client,
   type MessageCreateOptions,
   type SendableChannels,
@@ -102,6 +108,18 @@ type ThreadWorker = {
   // Prompt key -> IDs of its posted messages, until edited. The only
   // Discord facts kept in memory (spec 6.3 #4).
   prompts: Map<string, readonly string[]>
+  // Live answer key -> its posted messages, until its final state.
+  lives: Map<string, readonly LiveMessage[]>
+}
+
+type LivePayload = { content: string } | { flags: MessageFlags.IsComponentsV2; components: APIMessageTopLevelComponent[] }
+// `shown`: the payload it holds, to skip edits that change nothing.
+type LiveMessage = { id: string; v2: boolean; shown: string }
+
+// Discord can turn a message into Components V2 on edit, never back: plain text goes in a Text Display.
+function livePayload({ payload, v2 }: { payload: DiscordPayload; v2: boolean }): LivePayload {
+  if ('components' in payload || !v2) return payload
+  return { flags: MessageFlags.IsComponentsV2, components: [{ type: ComponentType.TextDisplay, content: payload.content }] }
 }
 
 function markdownMessages({ text, blankLineBefore }: { text: string; blankLineBefore: boolean }): DiscordPayload[] {
@@ -224,7 +242,7 @@ export function createEffectsRunner({
   function worker(threadId: string): ThreadWorker {
     const existing = workers.get(threadId)
     if (existing) return existing
-    const created: ThreadWorker = { queue: [], running: false, typing: null, generation: 0, prompts: new Map() }
+    const created: ThreadWorker = { queue: [], running: false, typing: null, generation: 0, prompts: new Map(), lives: new Map() }
     workers.set(threadId, created)
     return created
   }
@@ -299,6 +317,62 @@ export function createEffectsRunner({
     if (edited instanceof Error) logger.warn(`edit of ${messageId} failed`, edited)
   }
 
+  // false when Discord refused it: the message keeps its old content, so a later state retries.
+  async function editLive({ channel, messageId, payload }: { channel: SendableChannels; messageId: string; payload: LivePayload }): Promise<boolean> {
+    // Discord parses mentions again on edit: keep the same rules as post().
+    const allowedMentions = { parse: ['users' as const], repliedUser: false }
+    const options: MessageEditOptions =
+      'components' in payload
+        ? { content: null, components: payload.components, flags: MessageFlags.IsComponentsV2, allowedMentions }
+        : { content: payload.content, components: [], flags: embedFlags(payload.content) || [], allowedMentions }
+    const edited = await channel.messages.edit(messageId, options).catch((e: Error) => e)
+    if (!(edited instanceof Error)) return true
+    logger.warn(`edit of live message ${messageId} failed`, edited)
+    return false
+  }
+
+  async function runLive(threadId: string, effect: Extract<Effect, { type: 'live' }>) {
+    const thread = worker(threadId)
+    // dispose() during a long answer stops it between messages.
+    const generation = thread.generation
+    const live = () => thread.generation === generation && !lifecycle.closed
+    const messages = thread.lives.get(effect.key) ?? []
+    const payloads = await markdownMessages({ text: effect.text, blankLineBefore: false })
+    const channel = await sendableChannel(threadId)
+    if (!channel || !live()) return
+    const next: LiveMessage[] = []
+    let posted = false
+    for (const [index, rendered] of payloads.entries()) {
+      if (!live()) return
+      const existing = messages[index]
+      if (existing) {
+        const payload = livePayload({ payload: rendered, v2: existing.v2 })
+        const shown = JSON.stringify(payload)
+        const edited = shown === existing.shown || (await editLive({ channel, messageId: existing.id, payload }))
+        next.push(edited ? { id: existing.id, v2: 'components' in payload, shown } : existing)
+        continue
+      }
+      // Every message of the answer replies to its prompt. Silent: edits never notify, so neither do these.
+      const reply = effect.replyTo ? { reply: { messageReference: effect.replyTo, failIfNotExists: false } } : {}
+      const id = await post({ threadId, options: { ...rendered, ...reply }, notify: false })
+      if (!id) continue
+      posted = true
+      next.push({ id, v2: 'components' in rendered, shown: JSON.stringify(rendered) })
+      // Awaited: a reply the user sends right after the message must find the binding.
+      const recorded = await recordBtwMessage({ messageId: id, sessionId: effect.btw })
+      if (recorded instanceof Error) logger.warn(`btw message ${id} of ${effect.btw} not recorded`, recorded)
+    }
+    if (!live()) return
+    // The text got shorter (rare): its leftover messages go.
+    for (const extra of messages.slice(payloads.length)) {
+      const deleted = await channel.messages.delete(extra.id).catch((e: Error) => e)
+      if (deleted instanceof Error) logger.warn(`delete of live message ${extra.id} failed`, deleted)
+    }
+    if (effect.final) thread.lives.delete(effect.key)
+    else thread.lives.set(effect.key, next)
+    if (posted) await refreshTyping(threadId)
+  }
+
   // A bot message ends the typing indicator in the Discord UI.
   async function refreshTyping(threadId: string) {
     if (worker(threadId).typing) await pulseTyping(threadId)
@@ -311,6 +385,7 @@ export function createEffectsRunner({
       effect.settle(await postFiles(threadId, effect.files))
       return
     }
+    if (effect.type === 'live') return runLive(threadId, effect)
     if (effect.type === 'viewed') {
       // Not awaited: a slow OpenCode call must not hold back Discord output.
       void markViewed(effect).then((error) => {
@@ -364,14 +439,9 @@ export function createEffectsRunner({
       await refreshTyping(threadId)
       return
     }
-    const btw = effect.btw
     for (const [index, payload] of markdownMessages(effect).entries()) {
       const replyTo = index === 0 ? effect.replyTo : null
-      // A btw has no footer to notify: its answer does.
-      const id = await post({ threadId, options: { ...payload, ...(replyTo && { reply: { messageReference: replyTo, failIfNotExists: false } }) }, notify: Boolean(btw) })
-      // Awaited: a reply the user sends right after the answer must find the binding.
-      const recorded = id && btw ? await recordBtwMessage({ messageId: id, sessionId: btw }) : undefined
-      if (recorded instanceof Error) logger.warn(`btw message ${id} of ${btw} not recorded`, recorded)
+      await post({ threadId, options: { ...payload, ...(replyTo && { reply: { messageReference: replyTo, failIfNotExists: false } }) }, notify: false })
     }
     await refreshTyping(threadId)
   }
@@ -396,6 +466,8 @@ export function createEffectsRunner({
     }
     for (const [index, effect] of batch.entries()) {
       if (!live()) return drop(batch.slice(index))
+      // A later state of the same live answer is queued: only that one is shown.
+      if (effect.type === 'live' && batch.slice(index + 1).some((later) => later.type === 'live' && later.key === effect.key)) continue
       if (effect.type !== 'send' && effect.type !== 'footer') {
         await flush()
         if (!live()) return drop(batch.slice(index))
@@ -450,6 +522,7 @@ export function createEffectsRunner({
       drop(thread.queue.splice(0))
       thread.generation++
       thread.prompts.clear()
+      thread.lives.clear()
       stopTyping(threadId)
     },
     stop(): void {

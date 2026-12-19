@@ -21,8 +21,9 @@
 // A thread also shows its btw sessions (`. btw`): forks of the root that answer
 // in the same thread while the root keeps running. Compact on purpose:
 //
-//   btw    answer text only, each part a Discord reply to the prompt's message,
-//          an error line when it fails; no banner, tool lines or footer
+//   btw    one live reply per prompt: a placeholder posted when the prompt is
+//          sent, edited into the answer text (more replies past 2000 chars),
+//          or into an error line when it fails; no banner, tool lines or footer
 //   its subagents and itself: questions and permissions, labelled "btw"
 
 import { ButtonStyle } from 'discord.js'
@@ -115,10 +116,10 @@ export type ToolCall = {
 
 // A btw session of the thread (sessions.ts askBtw).
 export type Btw = {
-  // Its user inbox items not delivered yet: the Discord message each one came from, or the echo of one without.
-  pending: Readonly<Record<string, { messageId: string | null; echo: string | null }>>
-  // Discord message the current answer replies to: the prompt it runs now.
-  replyTo: string | null
+  // Its user inbox items not delivered yet, with the Discord message each one came from.
+  pending: Readonly<Record<string, { messageId: string | null }>>
+  // The answer being written: its live message key, the prompt message it replies to, and its text so far.
+  answer: { key: string; replyTo: string | null; text: string } | null
   running: boolean
   // Its subagent sessions (any depth): only their questions and permissions show.
   children: readonly string[]
@@ -172,8 +173,11 @@ export type Effect =
   | { type: 'send'; text: string; notify?: boolean; echo?: boolean }
   // Model markdown, rendered and split by the executor.
   // `replyTo`: the first message replies to this Discord message.
-  // `btw`: a btw session's answer; the executor records the posted messages for replies (btw_messages).
-  | { type: 'markdown'; text: string; blankLineBefore: boolean; replyTo: string | null; btw?: string }
+  | { type: 'markdown'; text: string; blankLineBefore: boolean; replyTo: string | null }
+  // A btw answer posted once and edited in place: the messages under `key` show `text`,
+  // each new one a reply to `replyTo`. The executor records them for replies (btw_messages).
+  // `final`: no more edits for this key.
+  | { type: 'live'; key: string; text: string; replyTo: string | null; btw: string; final: boolean }
   | { type: 'typing'; on: boolean }
   // Files from `kimaki upload-to-discord` (never from the reducer). `settle`
   // answers the waiting CLI call: the Discord URL of each file once posted, or why not.
@@ -255,6 +259,7 @@ const RETRY_NOTICE_INTERVAL_MS = 10_000
 const CACHE_MISS_SLACK = 1_024
 const CACHE_MISS_MIN_WRITE_SHARE = 0.5
 const REPLAY_LIMIT = 30
+const BTW_PLACEHOLDER = asSubtext('starting side chat...')
 
 export function emptyView({
   sessionId,
@@ -300,7 +305,7 @@ function newTurn(startedAt: number): Turn {
 }
 
 function newBtw(): Btw {
-  return { pending: {}, replyTo: null, running: false, children: [] }
+  return { pending: {}, answer: null, running: false, children: [] }
 }
 
 // The root session's own run or a subagent of it. A btw does not count: the root's queue and footer ignore it.
@@ -498,46 +503,73 @@ function addBtwChild(draft: Draft<ThreadView>, { btw, sessionId }: { btw: string
   if (entry && !entry.children.includes(sessionId)) entry.children.push(sessionId)
 }
 
-// A btw session's own events: its answer text as replies to the prompt it runs, an error when it fails.
+// A btw session's own events: each prompt gets one live reply, a placeholder at once, then its answer.
 function applyBtw({ draft, emit, event, btwId }: Pick<Context, 'draft' | 'emit'> & { event: V2Event; btwId: string }) {
   const btw = draft.btws[btwId]
   if (!btw) return
+  const show = ({ key, text, replyTo, final }: { key: string; text: string; replyTo: string | null; final: boolean }) =>
+    emit({ type: 'live', key, text, replyTo, btw: btwId, final })
+  // The current answer is complete: its last state, or `empty` when it wrote nothing.
+  const endAnswer = ({ empty, error }: { empty: string; error?: string }) => {
+    const answer = btw.answer
+    btw.answer = null
+    if (!answer) return error ? emit({ type: 'send', text: error, notify: true }) : undefined
+    const text = error && answer.text ? `${answer.text}\n${error}` : answer.text || error || empty
+    show({ key: answer.key, text, replyTo: answer.replyTo, final: true })
+  }
   switch (event.type) {
     case 'session.inbox.enqueued': {
       const { item, inboxID } = event.data
       if (item.type !== 'user') return
       const { messageId, echo } = promptFields({ payload: item.payload, channelId: draft.channelId })
-      btw.pending[inboxID] = { messageId, echo }
-      return
+      btw.pending[inboxID] = { messageId }
+      // One without a Discord message (CLI) shows its echo; its answer then replies to nothing.
+      if (!messageId && echo) emit({ type: 'send', text: echo, echo: true })
+      // Shown as soon as the prompt is sent, so the user sees the side chat start.
+      return show({ key: `btw:${inboxID}`, text: BTW_PLACEHOLDER, replyTo: messageId, final: false })
     }
-    // Each prompt the btw takes gets its own replies. One without a Discord message (CLI) shows its echo instead.
+    // Each prompt the btw takes gets its own answer, in its placeholder.
     case 'session.inbox.delivered': {
       const item = btw.pending[event.data.inboxID]
       if (!item) return
       delete btw.pending[event.data.inboxID]
-      btw.replyTo = item.messageId
-      if (!item.messageId && item.echo) emit({ type: 'send', text: item.echo, echo: true })
+      endAnswer({ empty: asSubtext('btw ended without an answer') })
+      btw.answer = { key: `btw:${event.data.inboxID}`, replyTo: item.messageId, text: '' }
       return
     }
-    case 'session.inbox.cancelled':
+    case 'session.inbox.cancelled': {
+      const item = btw.pending[event.data.inboxID]
+      if (!item) return
       delete btw.pending[event.data.inboxID]
-      return
+      return show({ key: `btw:${event.data.inboxID}`, text: asSubtext('btw prompt cancelled'), replyTo: item.messageId, final: true })
+    }
     case 'session.execution.started':
       btw.running = true
       return
-    case 'session.text.ended':
-      // A fork of a coordinator keeps its habits: <reply-to> tags and IDLE are dropped, every part replies to the prompt.
-      for (const part of splitReplies(event.data.text)) {
-        if (part.text !== IDLE_REPLY) emit({ type: 'markdown', text: part.text, blankLineBefore: false, replyTo: btw.replyTo, btw: btwId })
-      }
-      return
+    case 'session.text.ended': {
+      // A fork of a coordinator keeps its habits: <reply-to> tags and IDLE are dropped.
+      const parts = splitReplies(event.data.text).map((part) => part.text).filter((text) => text !== IDLE_REPLY)
+      if (parts.length === 0) return
+      // A prompt delivered before a bot restart has no placeholder here: the answer starts its own message.
+      btw.answer ??= { key: `btw:${btwId}:${event.created}`, replyTo: null, text: '' }
+      btw.answer.text = [btw.answer.text, ...parts].filter(Boolean).join('\n\n')
+      return show({ key: btw.answer.key, text: btw.answer.text, replyTo: btw.answer.replyTo, final: false })
+    }
+    // Its answer is in Discord, so OpenCode clients stop showing it unread, like the root.
     case 'session.execution.succeeded':
+      btw.running = false
+      endAnswer({ empty: asSubtext('btw ended without an answer') })
+      emit({ type: 'viewed', sessionId: btwId, idle: event.created })
+      return
     case 'session.execution.interrupted':
       btw.running = false
+      endAnswer({ empty: asSubtext('btw interrupted') })
+      if (event.data.reason !== 'shutdown') emit({ type: 'viewed', sessionId: btwId, idle: event.created })
       return
     case 'session.execution.failed':
       btw.running = false
-      emit({ type: 'send', text: formatError(`btw failed: ${event.data.error.message}`), notify: true })
+      endAnswer({ empty: '', error: formatError(`btw failed: ${event.data.error.message}`) })
+      emit({ type: 'viewed', sessionId: btwId, idle: event.created })
       return
   }
 }
