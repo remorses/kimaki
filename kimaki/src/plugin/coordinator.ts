@@ -5,11 +5,13 @@
 // `session.generate` keep-alive reads the cached prompt prefix, which keeps the
 // provider cache alive, and stores nothing in the session. It runs while a
 // coordinator's channel is busy, so the <session-finished> note of a worker
-// reads a warm cache, and while a session sleeps (`kimaki sleep` of at most 45
-// minutes), so its wake does:
+// reads a warm cache, while a session sleeps (`kimaki sleep` of at most 45
+// minutes), so its wake does, and while its question blocks a queued prompt
+// (it expires after 10 minutes, questions.ts), so that prompt does:
 //
 //   model request ─▶ intervalMs later: sleeping, or coordinator ─▶ keep-alive, again intervalMs later
-//                                      channel busy (at most maxMs
+//                                      channel busy or question
+//                                      expiring (at most maxMs
 //                                      after the last real request)?
 //                                     └─▶ OpenCode's own `warming` still on ─▶ wait for its end
 //                                     └─▶ no ─▶ end
@@ -113,10 +115,11 @@ function readWarmup(value: unknown): Warmup | null {
 }
 
 // busy: a coordinator or a thread of its channel runs. sleeping: a sleep of at most
-// 45 minutes waits for its wake. running: the session's own run or a worker note in transit. warmingMs: how long
+// 45 minutes waits for its wake. expiring: a question blocks a queued prompt until it expires.
+// running: the session's own run or a worker note in transit. warmingMs: how long
 // OpenCode's own `warming` keeps it warm after a real request, null when off.
 // From the bot (lock-routes.ts); null when it does not answer (bot stopped): that ends the warmup.
-type WarmupState = { busy: boolean; sleeping: boolean; running: boolean; warmingMs: number | null }
+type WarmupState = { busy: boolean; sleeping: boolean; expiring: boolean; running: boolean; warmingMs: number | null }
 
 async function warmupState({ session, directory }: { session: RoleSession; directory: string }): Promise<WarmupState | null> {
   const dataDir = markerString(session, 'dataDir')
@@ -137,6 +140,7 @@ async function warmupState({ session, directory }: { session: RoleSession; direc
   return {
     busy: Reflect.get(body, 'busy') === true,
     sleeping: Reflect.get(body, 'sleeping') === true,
+    expiring: Reflect.get(body, 'expiring') === true,
     running: Reflect.get(body, 'running') === true,
     warmingMs: typeof warmingMs === 'number' && warmingMs > 0 ? warmingMs : null,
   }
@@ -189,8 +193,9 @@ export async function registerWarmup(ctx: Plugin.Context): Promise<() => void> {
   async function tick(sessionID: string, warmup: Warmup, found: Windows) {
     const session = await ctx.session.get({ sessionID }).catch(() => null)
     const state = session ? await warmupState({ session, directory: warmup.directory }) : null
-    // The bot bounds sleeps (45 minutes); the plugin bounds busy channels, against stuck workers.
-    const warm = !!state && (state.sleeping || (state.busy && Date.now() < warmup.active + found.maxMs))
+    // The bot bounds sleeps (45 minutes); the plugin bounds busy channels, against stuck workers,
+    // and expiring questions, against an expiry that keeps failing.
+    const warm = !!state && (state.sleeping || ((state.busy || state.expiring) && Date.now() < warmup.active + found.maxMs))
     // A model request during the checks moved the warmup.
     if (warmups.get(sessionID) !== warmup) return
     if (warm) {

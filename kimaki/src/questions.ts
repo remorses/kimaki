@@ -13,6 +13,16 @@
 // Custom IDs carry only the form ID and field index. Answers of a form with
 // several questions wait in the createQuestionHandlers closure until the last
 // one (lost on restart, the user picks again).
+//
+// A question blocks the run, so a queued prompt behind it never runs. Once the
+// question is older than QUESTION_EXPIRY_MS and a prompt is queued, the scheduler
+// tick expires it (expireQuestions):
+//
+//   kimaki.form-expiring ─▶ head queued item becomes steer ─▶ form.cancel with a message
+//   ─▶ the tool fails with that message, the run continues, the next step takes the prompt
+//
+// The plugin keeps the prompt cache warm meanwhile (`expiring` in the session.warmup route).
+// Decisions: plans/decisions/question-expiry.md.
 
 import {
   ActionRowBuilder,
@@ -58,7 +68,19 @@ export type PendingForm = {
   fields: readonly QuestionField[]
   // Subagent name for forms of child sessions.
   label: string | null
+  // When it was asked: form.created, or the reconnect that found it. null: not a
+  // `question` tool form (web search setup), it never expires.
+  askedAt: number | null
+  // expireQuestions cancels it: its cancel shows as expired.
+  expiring: boolean
 }
+
+// How long a question may block a queued prompt.
+export const QUESTION_EXPIRY_MS = 10 * 60_000
+
+// What the model reads as the question tool's error.
+const EXPIRED_MESSAGE = 'The question expired: the user did not answer within 10 minutes and sent a new message, which waited behind this question. Do not wait for an answer: continue without it, or ask again later if you still need it.'
+const EXPIRED_TEXT = '✗ _expired after 10 minutes: a queued message runs instead_'
 
 // FormInfo from the list API and the form.created payload differ only in
 // nominal field types; both have this shape.
@@ -170,10 +192,11 @@ function answeredMessage({ field, label, answer }: { field: QuestionField; label
 
 type Slice = { draft: Draft<ThreadView>; emit: Emit }
 
-export function showForm({ draft, emit, form, label }: Slice & { form: FormLike; label: string | null }) {
+export function showForm({ draft, emit, form, label, askedAt }: Slice & { form: FormLike; label: string | null; askedAt: number }) {
   const fields = questionFields(form)
   if (!fields || draft.forms[form.id]) return
-  draft.forms[form.id] = castDraft({ sessionId: form.sessionID, fields, label })
+  const question = form.metadata?.['kind'] === 'question'
+  draft.forms[form.id] = castDraft({ sessionId: form.sessionID, fields, label, askedAt: question ? askedAt : null, expiring: false })
   const messages = fields.map((field, index) => questionMessage({ formID: form.id, index, field, label }))
   emit({ type: 'show', key: uiKey(form.id), messages, replyTo: null, notify: true })
 }
@@ -192,15 +215,86 @@ export function closeForm({
   emit({ type: 'edit', key: uiKey(formID), messages })
 }
 
+export function cancelForm(slice: Slice & { formID: string }) {
+  const text = slice.draft.forms[slice.formID]?.expiring ? EXPIRED_TEXT : '✗ _cancelled_'
+  closeForm({ ...slice, render: (_field, header) => `${header}\n${text}` })
+}
+
+export function markExpiring({ draft, formID, expiring }: Pick<Slice, 'draft'> & { formID: string; expiring: boolean }) {
+  const form = draft.forms[formID]
+  if (form) form.expiring = expiring
+}
+
+// Questions of the root session and its subagents: they block the root run, so its queue.
+// A btw has its own inbox.
+function blocking(view: ThreadView): [string, PendingForm][] {
+  return Object.entries(view.forms).filter(([, form]) => form.sessionId === view.sessionId || !!view.children[form.sessionId])
+}
+
+// Prompts waiting for the blocked run: queued ones, and the one an earlier expiry
+// promoted to steer (acked) until the run takes it at its next step.
+function waiting(view: ThreadView) {
+  return view.inbox.filter((item) => item.delivery === 'queue' || item.acked)
+}
+
+// A question blocks a queued prompt: it expires, so the plugin keeps the cache warm until then.
+export function questionExpiring(view: ThreadView): boolean {
+  return waiting(view).length > 0 && blocking(view).some(([, form]) => form.askedAt !== null && !form.expiring)
+}
+
+// The questions to expire at `now`: older than QUESTION_EXPIRY_MS, with a prompt queued behind them.
+export function expiredForms({ view, now }: { view: ThreadView; now: number }): string[] {
+  if (waiting(view).length === 0) return []
+  return blocking(view)
+    .filter(([, form]) => form.askedAt !== null && !form.expiring && now - form.askedAt >= QUESTION_EXPIRY_MS)
+    .map(([formID]) => formID)
+}
+
+// Scheduler tick: expires questions that block a queued prompt for too long. The head
+// queued prompt becomes steer, so the run takes it at its next step instead of at its end.
+// A failed call unmarks its forms: the next tick tries again.
+export async function expireQuestions(bot: Bot, { time }: { time: number }): Promise<void> {
+  for (const [threadId, view] of Object.entries(bot.store.getState().threads)) {
+    const formIDs = expiredForms({ view, now: time })
+    const head = waiting(view)[0]
+    if (formIDs.length === 0 || !head) continue
+    const mark = (formID: string, expiring: boolean) => bot.eventLoop.dispatch(threadId, { type: 'kimaki.form-expiring', formID, expiring })
+    // First, so the next tick skips them and their cancel shows as expired.
+    for (const formID of formIDs) mark(formID, true)
+    logger.info(`expiring ${formIDs.length} question(s) in thread ${threadId}: a queued prompt waits`)
+    // Before the cancel: the step after the failed tool must find it. Already steered by an earlier expiry: nothing to do.
+    const steered = head.delivery === 'steer' ? null : await oc(bot, 'session.inbox.update', (client) =>
+      client.session.inbox.update({ sessionID: view.sessionId, inboxID: head.inboxID, delivery: 'steer' }),
+    )
+    // Without the steer the cancel would only let the run continue without the prompt.
+    if (steered instanceof Error) {
+      logger.warn(`steer of queued ${head.inboxID} failed`, steered)
+      for (const formID of formIDs) mark(formID, false)
+      continue
+    }
+    for (const formID of formIDs) {
+      const form = view.forms[formID]
+      if (!form) continue
+      const cancelled = await oc(bot, 'session.form.cancel', (client) =>
+        client.session.form.cancel({ sessionID: form.sessionId, formID, message: EXPIRED_MESSAGE }),
+      )
+      if (!(cancelled instanceof Error)) continue
+      // Answered meanwhile: form.replied already closed it.
+      logger.warn(`expire ${formID} failed`, cancelled)
+      mark(formID, false)
+    }
+  }
+}
+
 // After a (re)connect: pending forms of one session as OpenCode has them.
-// Unknown ones are shown (again); gone ones are closed.
-export function hydrateForms(slice: Slice & { sessionId: string; forms: readonly FormLike[]; label: string | null }) {
+// Unknown ones are shown (again); gone ones are closed. `at`: the reconnect, as their ask time is not in the list.
+export function hydrateForms(slice: Slice & { sessionId: string; forms: readonly FormLike[]; label: string | null; at: number }) {
   const pending = new Set(slice.forms.map((form) => form.id))
   for (const [formID, form] of Object.entries(slice.draft.forms)) {
     if (form.sessionId !== slice.sessionId || pending.has(formID)) continue
     closeForm({ ...slice, formID, render: (_field, text) => `${text}\n_no longer pending_` })
   }
-  for (const form of slice.forms) showForm({ ...slice, form })
+  for (const form of slice.forms) showForm({ ...slice, form, askedAt: slice.at })
 }
 
 // --- Discord handlers

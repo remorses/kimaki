@@ -59,6 +59,12 @@ When the run finishes, OpenCode starts the next queued message. Kimaki removes t
 ↳ -# Queued message sent
 ```
 
+## When a question blocks the queue
+
+A **question** from the agent stops the run until you answer, so a queued message behind it would wait forever. Kimaki lets the question **expire** instead: when it has waited 10 minutes and a message is queued, the question shows `✗ expired after 10 minutes: a queued message runs instead` and the agent gets your queued message right away, in the same run. The agent learns the question expired and continues without its answer.
+
+While the question waits with a message queued behind it, Kimaki keeps the prompt cache warm, so the queued message does not pay for the whole context again. A question with nothing queued waits for your answer as before.
+
 ## Editing a queued message
 
 Editing a queued message changes the queued prompt: the agent gets the new text. The ⏳ stays, nothing else is posted. The edited prompt moves to the **end** of the queue, because OpenCode cannot change the text of a queued item in place.

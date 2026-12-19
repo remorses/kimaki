@@ -7,6 +7,7 @@
 //
 //   createScheduler loop (every 5s, production only)
 //     └─▶ runDueTasks ─▶ runDueWakes (sleeps.ts)
+//                     └▶ expireQuestions (questions.ts)
 //                     └▶ due tasks: claim ─▶ busy check ─▶ pre-run ─▶ send
 //
 // Task runs are in-process calls of the same `send` action as `kimaki send`;
@@ -35,6 +36,7 @@ import type { InteractionRoutes } from './interaction-context.ts'
 import { createLogger } from './logger.ts'
 import type { SendInput } from './lock-routes.ts'
 import { send } from './prompt.ts'
+import { expireQuestions } from './questions.ts'
 import { liveProject } from './sessions.ts'
 import * as schema from './schema.ts'
 import { parseFutureUtc, runDueWakes } from './sleeps.ts'
@@ -408,6 +410,7 @@ async function runTask(bot: Bot, { id, dueAt }: { id: number; dueAt: Date | null
 async function runDueTasks(bot: Bot): Promise<void> {
   const time = bot.clock.now()
   await runDueWakes(bot, { time, limit: DUE_BATCH })
+  await expireQuestions(bot, { time })
   const tasks = await bot.db.query.scheduled_tasks
     .findMany({ where: { status: 'planned', next_run_at: { lte: new Date(time) } }, orderBy: { next_run_at: 'asc', id: 'asc' }, limit: DUE_BATCH })
     .catch((cause) => new DbError({ operation: 'read due routines', cause }))

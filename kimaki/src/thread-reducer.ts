@@ -67,7 +67,7 @@ import {
 } from './format-parts.ts'
 import { IDLE_REPLY, splitReplies } from './plugin/coordinator.ts'
 import { closePermission, hydratePermissions, showPermission, STATUS, type PendingPermission } from './permissions.ts'
-import { closeForm, formatAnswer, hydrateForms, showForm, withAnswer, type PendingForm } from './questions.ts'
+import { cancelForm, closeForm, formatAnswer, hydrateForms, markExpiring, showForm, withAnswer, type PendingForm } from './questions.ts'
 import { cancelQueued, deliverQueued, enqueueInput, hydrateQueue, promoteQueued, promptFields, queuedItems, type PendingInput } from './queue.ts'
 
 export type Turn = {
@@ -230,6 +230,9 @@ export type KimakiEvent =
   | { type: 'kimaki.snapshot'; at: number; directory: string | null; activeSessionIds: readonly string[]; activeShellIds: readonly string[]; sessions: readonly SessionSnapshot[] }
   // OpenCode's `experimental.job.updated` (see jobEvent).
   | { type: 'kimaki.job'; job: z.infer<typeof JobUpdated>['data']['info'] }
+  // A question blocked a queued prompt too long: Kimaki cancels it next (questions.ts expireQuestions).
+  // `expiring: false`: that failed, the next scheduler tick tries again.
+  | { type: 'kimaki.form-expiring'; formID: string; expiring: boolean }
 
 export type ThreadEvent = V2Event | KimakiEvent
 
@@ -480,11 +483,11 @@ function applyOpencode({ draft, event, prefs, emit }: Context & { event: V2Event
   const label = btw ? 'btw' : (child?.agent ?? null)
   switch (event.type) {
     case 'form.created':
-      return showForm({ draft, emit, form: event.data.form, label })
+      return showForm({ draft, emit, form: event.data.form, label, askedAt: event.created })
     case 'form.replied':
       return closeForm({ draft, emit, formID: event.data.id, render: (field, text) => withAnswer({ header: text, answer: formatAnswer({ field, value: event.data.answer[field.key] }) }) })
     case 'form.cancelled':
-      return closeForm({ draft, emit, formID: event.data.id, render: (_field, text) => `${text}\n✗ _cancelled_` })
+      return cancelForm({ draft, emit, formID: event.data.id })
     case 'permission.asked':
       return showPermission({ draft, emit, request: event.data, label })
     case 'permission.replied':
@@ -881,6 +884,8 @@ function applyKimaki({ draft, event, prefs, emit }: Context & { event: KimakiEve
     case 'kimaki.btw':
       draft.btws[event.sessionId] ??= castDraft(newBtw())
       return
+    case 'kimaki.form-expiring':
+      return markExpiring({ draft, formID: event.formID, expiring: event.expiring })
     case 'kimaki.job': {
       // The only start signal for shells of `execute` scripts. Their finish notice removes them (finishShell).
       const { job } = event
@@ -911,7 +916,7 @@ function applyKimaki({ draft, event, prefs, emit }: Context & { event: KimakiEve
         if (!isRoot && !child && !btw) continue
         const label = btw ? 'btw' : (child?.agent ?? null)
         if (session.inbox) hydrateQueue({ draft, emit, inbox: session.inbox })
-        hydrateForms({ draft, emit, sessionId: session.sessionId, forms: session.forms, label })
+        hydrateForms({ draft, emit, sessionId: session.sessionId, forms: session.forms, label, at: event.at })
         hydratePermissions({ draft, emit, sessionId: session.sessionId, requests: session.permissions, label })
       }
       return

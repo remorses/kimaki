@@ -22,6 +22,7 @@ import { channelWorktrees, manageWorktree, newWorktree, setAutoWorktrees } from 
 import { ConfigError, DbError, DiscordError, FilesystemError, OpenCodeUnavailableError } from './errors.ts'
 import { RESTART_EXIT_CODE } from './lock-server.ts'
 import { abort, cancelQueuedPrompt, clearQueue, send, shell, upload } from './prompt.ts'
+import { questionExpiring } from './questions.ts'
 import { createTask, deleteTask, editTask, runTaskNow } from './scheduler.ts'
 import * as schema from './schema.ts'
 import { channelForDirectory, channelForSession, fork, resume, sessionCwd } from './sessions.ts'
@@ -313,6 +314,14 @@ function sessionRunning(bot: Bot, sessionId: string): boolean {
   return !!view && isBusy(view)
 }
 
+// A question of the root session blocks a queued prompt and expires soon (questions.ts).
+function questionExpiringFor(bot: Bot, sessionId: string): boolean {
+  const { sessionThreads, roots, threads } = bot.store.getState()
+  const threadId = sessionThreads[sessionId]
+  const view = threadId && roots[threadId] === sessionId ? threads[threadId] : undefined
+  return !!view && questionExpiring(view)
+}
+
 // OpenCode's own `warming` defaults (core/src/plugin/warming.ts).
 const OPENCODE_WARMING_INTERVAL_MS = 4 * 60_000
 const OPENCODE_WARMING_DURATION_MS = 30 * 60_000
@@ -372,8 +381,8 @@ export const lockRoutes = {
       }
     },
   }),
-  // The plugin keeps a session's prompt cache warm while its coordinator channel is busy
-  // or it sleeps (plugin/coordinator.ts).
+  // The plugin keeps a session's prompt cache warm while its coordinator channel is busy,
+  // it sleeps, or its question blocks a queued prompt (plugin/coordinator.ts).
   'session.warmup': route({
     // directory: the plugin's location, whose config OpenCode's own warming reads.
     input: z.object({ sessionId: text('sessionId'), directory: z.string().optional() }),
@@ -385,12 +394,13 @@ export const lockRoutes = {
       const finishing = !!channelId && roots[channelId] === sessionId && bot.features.coordinatorNotes.isFinishing(channelId)
       const busy = finishing || coordinatorBusy(bot, sessionId)
       const running = finishing || sessionRunning(bot, sessionId)
-      if (running) return { busy, sleeping, running, warmingMs }
+      const expiring = questionExpiringFor(bot, sessionId)
+      if (running) return { busy, sleeping, expiring, running, warmingMs }
       // After the note is handed off, OpenCode reports the wake as active before the
       // bot gets execution.started. Check after reading `finishing` to cover that gap.
       const active = await oc(bot, 'session.active', (client) => client.session.active({ signal }))
       if (active instanceof Error) return active
-      return { busy, sleeping, running: Object.hasOwn(active, sessionId), warmingMs }
+      return { busy, sleeping, expiring, running: Object.hasOwn(active, sessionId), warmingMs }
     },
   }),
   restart: route({
