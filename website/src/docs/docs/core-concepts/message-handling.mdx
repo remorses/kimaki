@@ -36,16 +36,12 @@ The session keeps its agent, model, and history. Only the running step stops; th
 
 ## Queued messages wait
 
-A message that ends with `. queue` or `. q` (or a line with only `queue` or `q`), and every `/queue`, waits until the current run finishes. Kimaki confirms it with:
+A message that ends with `. queue` or `. q` (or a line with only `queue` or `q`), and every `/queue`, waits until the current run finishes. Kimaki reacts to it with ⏳ instead of posting a confirmation.
 
-```
--# Queued at position 1. Delete the original message to remove it, or use /clear-queue position:1
-```
-
-When OpenCode delivers it, Kimaki replies `-# Queued message sent` to your message and the confirmation changes to `Queued`. The text is not posted again.
+When OpenCode delivers it, the ⏳ goes and Kimaki replies `-# Queued message sent` to your message. A message removed with `/clear-queue` or `/abort` gets 🗑️. The text is not posted again.
 
 - **Delete** the Discord message to remove it from the queue.
-- **Edit** it to change the text; the edited message moves to the end of the queue.
+- **Edit** it to change the queued text. It moves to the end of the queue. An edit of a message that already ran changes nothing, and Kimaki reacts with 🔒.
 - **`/clear-queue`** removes all queued messages, or one with `position:`.
 
 The queue lives in OpenCode, so it survives a Kimaki restart. See [Queue](../features/queue).

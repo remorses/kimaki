@@ -12,7 +12,9 @@
 // registered before login so the replayed events are not missed.
 //
 // Attachments become prompt files; voice messages are transcribed into the
-// same Route as text. Edits and deletes of queued messages update the queue.
+// same Route as text. Deleting a queued message removes it from the queue and
+// editing it replaces the queued text. Any other edit of a prompt never changes
+// what the agent got and gets a 🔒 reaction.
 // A Discord reply to a message of a btw (its question, answers, follow-ups)
 // continues that btw session instead of the root (btw_messages in SQLite).
 //
@@ -55,6 +57,8 @@ const logger = createLogger('INGRESS')
 // Later messages of the channel wait for downloads (createIngress).
 const DOWNLOAD_TIMEOUT_MS = 60_000
 const VOICE_RETRY_PREFIX = 'voice_retry:'
+// On an edit that cannot apply: the agent keeps the text as it was sent.
+const EDIT_NOT_APPLIED = '🔒'
 
 // Owner, Administrator, Manage Server, or a role named "Kimaki"; with
 // --allow-all-users every member. A role named "no-kimaki" always denies.
@@ -463,27 +467,42 @@ export function createIngress() {
         if (result instanceof Error) logger.warn(`delete of queued ${message.id} failed`, result)
       } })
     })
-    // Editing a queued message re-queues the new text at the end (spec 9.2.2
-    // option A: the inbox has no API to change an item's text).
-    bot.discord.on(Events.MessageUpdate, (_old, message) => {
+    // Editing a queued message replaces its queued text, silently (spec 9.2.2). Any other
+    // prompt or command keeps the text it was sent with, and EDIT_NOT_APPLIED on the message says so.
+    bot.discord.on(Events.MessageUpdate, (old, message) => {
       if (message.author?.bot) return
+      // Embed unfurls update a message too: only a new edit counts.
+      if (!message.editedTimestamp || (!old.partial && old.editedTimestamp === message.editedTimestamp)) return
       serialize({ bot, channelId: message.channelId, task: async () => {
         const full = message.partial ? await message.fetch().catch(() => null) : message
-        if (!full?.guild || !queuedItemFor(bot, { threadId: full.channelId, messageId: full.id })) return
+        if (!full?.guild || (full.type !== MessageType.Default && full.type !== MessageType.Reply)) return
+        // A session conversation, or the message a session thread started from.
+        const { roots } = bot.store.getState()
+        if (!roots[full.channelId] && !(full.thread && roots[full.thread.id])) return
+        // Messages of users who cannot use Kimaki were never prompts.
         if (!(await canUseKimaki(bot, { guild: full.guild, userId: full.author.id }))) return
-        // The re-queued prompt must carry the message's attachments again.
-        const files = await saveAttachments({ dataDir: bot.dataDir, messageId: full.id, attachments: [...full.attachments.values()] })
-        if (files instanceof Error) {
-          logger.error(`edit of ${full.id}`, files)
-          return
-        }
-        // Read again: the item may have started while the files were saved.
-        const item = queuedItemFor(bot, { threadId: full.channelId, messageId: full.id })
-        if (!item) return
-        const result = await requeueEdited(bot, { message: full, inboxID: item.inboxID, files })
-        if (result instanceof Error) logger.warn(`edit of queued ${full.id} failed`, result)
+        if (await requeue(bot, full)) return
+        const reacted = await full.react(EDIT_NOT_APPLIED).catch((e: Error) => e)
+        if (reacted instanceof Error) logger.warn(`reacting to the edit of ${full.id} failed`, reacted)
       } })
     })
+  }
+
+  // true when the message was queued and the edit replaced it.
+  async function requeue(bot: Bot, message: Message) {
+    if (!queuedItemFor(bot, { threadId: message.channelId, messageId: message.id })) return false
+    // The new item must carry the message's attachments again.
+    const files = await saveAttachments({ dataDir: bot.dataDir, messageId: message.id, attachments: [...message.attachments.values()] })
+    if (files instanceof Error) {
+      logger.error(`edit of ${message.id}`, files)
+      return false
+    }
+    // Read again: the item may have started while the files were saved.
+    const item = queuedItemFor(bot, { threadId: message.channelId, messageId: message.id })
+    if (!item) return false
+    const result = await requeueEdited(bot, { message, inboxID: item.inboxID, files })
+    if (result instanceof Error) logger.warn(`edit of queued ${message.id} failed`, result)
+    return result === true
   }
 
   function retry(bot: Bot, { message, status }: { message: Message; status: Message }) {

@@ -275,7 +275,7 @@ test('voice in a busy thread: queue waits, fork forks, new-session starts a thre
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: '*using ' })
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   await user.sendVoiceMessage({ url: voiceUrl({ transcription: 'Afterwards voice-queue', route: 'queue' }) })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ emoji: '⏳' })
 
   const fork = await newThread(() => user.sendVoiceMessage({ url: voiceUrl({ transcription: 'Side voice-fork', route: 'fork' }) }))
   await waitForFooter({ discord: twin.discord, threadId: fork.id })
@@ -297,8 +297,6 @@ test('voice in a busy thread: queue waits, fork forks, new-session starts a thre
     --- from: assistant (TestBot)
     [reply to tommy: ]
     -# » **tommy:** Afterwards voice-queue
-    [reply to tommy: ]
-    -# Queued
     --- from: user (tommy)
     [attachment: voice-message.ogg]
     --- from: assistant (TestBot)

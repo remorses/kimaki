@@ -247,7 +247,8 @@ describe('messages and reactions', () => {
       --- from: assistant (TestBot)
       Hello from bot!
       Edited content
-      React to me"
+      React to me
+      [reactions: 🔥]"
     `)
     const reactions = await discord.prisma.reaction.findMany({
       where: { messageId: sent.id },
@@ -255,6 +256,63 @@ describe('messages and reactions', () => {
     expect(reactions).toHaveLength(1)
     expect(reactions[0]!.emoji).toBe('🔥')
     expect(reactions[0]!.userId).toBe(discord.botUserId)
+  })
+
+  test('reactions show in fetched messages and text, and only changes dispatch events', async () => {
+    const guild = client.guilds.cache.first()!
+    const channel = await guild.channels.create({ name: 'reactions', type: ChannelType.GuildText })
+    const dispatched: string[] = []
+    const onRaw = (packet: { t: string | null; d: { message_id?: string; emoji?: { name: string } } }) => {
+      if (packet.t?.startsWith('MESSAGE_REACTION_')) dispatched.push(`${packet.t} ${packet.d.emoji?.name}`)
+    }
+    client.on('raw', onRaw)
+    const sent = await channel.send('Queued prompt')
+    await channel.messages.react(sent.id, '⏳')
+    // Discord answers 204 to a reaction the bot already has, or removes one it never put, and dispatches nothing.
+    await channel.messages.react(sent.id, '⏳')
+    await client.rest.delete(`/channels/${channel.id}/messages/${sent.id}/reactions/${encodeURIComponent('🗑️')}/@me`)
+    // Two identical reactions at once: one row, one event.
+    const user = discord.channel(channel.id).user(testUserId)
+    await Promise.all([user.react({ messageId: sent.id, emoji: '👍' }), user.react({ messageId: sent.id, emoji: '👍' })])
+    await user.react({ messageId: sent.id, emoji: '⏳' })
+    expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
+      "--- from: assistant (TestBot)
+      Queued prompt
+      [reactions: ⏳ 2, 👍]"
+    `)
+    const fetched = await channel.messages.fetch({ message: sent.id, force: true })
+    expect(fetched.reactions.cache.map((reaction) => ({ emoji: reaction.emoji.name, count: reaction.count, me: reaction.me }))).toMatchInlineSnapshot(`
+      [
+        {
+          "count": 2,
+          "emoji": "⏳",
+          "me": true,
+        },
+        {
+          "count": 1,
+          "emoji": "👍",
+          "me": false,
+        },
+      ]
+    `)
+    await client.rest.delete(`/channels/${channel.id}/messages/${sent.id}/reactions/${encodeURIComponent('⏳')}/@me`)
+    await channel.messages.react(sent.id, '▶️')
+    await discord.channel(channel.id).waitForBotReaction({ messageId: sent.id, emoji: '▶️' })
+    expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
+      "--- from: assistant (TestBot)
+      Queued prompt
+      [reactions: 👍, ⏳, ▶️]"
+    `)
+    client.off('raw', onRaw)
+    expect(dispatched).toMatchInlineSnapshot(`
+      [
+        "MESSAGE_REACTION_ADD ⏳",
+        "MESSAGE_REACTION_ADD 👍",
+        "MESSAGE_REACTION_ADD ⏳",
+        "MESSAGE_REACTION_REMOVE ⏳",
+        "MESSAGE_REACTION_ADD ▶️",
+      ]
+    `)
   })
 
   test('quoted footers normalize duration and context without changing raw messages', async () => {

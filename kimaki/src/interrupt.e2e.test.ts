@@ -106,10 +106,10 @@ test('/abort stops the run and clears the queue', async () => {
   const thread = await startSlowThread('Abort me')
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   await user.sendMessage({ content: 'Never runs queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ emoji: '⏳' })
   await user.runSlashCommand({ name: 'abort' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'aborted' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'Removed from queue' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ emoji: '🗑️' })
   await expectNever({ threadId: thread.id, text: 'slow-done' })
   await expectNever({ threadId: thread.id, text: 'queued one ok' })
   expect(await twin.discord.thread(thread.id).text({ showReplies: true })).toMatchInlineSnapshot(`
@@ -119,9 +119,8 @@ test('/abort stops the run and clears the queue', async () => {
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     --- from: user (tommy)
     Never runs queued-one. queue
+    [reactions: 🗑️]
     --- from: assistant (TestBot)
-    [reply to tommy: Never runs queued-one. queue]
-    -# Removed from queue
     -# Request **aborted**, cleared 1 queued message
     -# » Never runs queued-one"
   `)
@@ -131,7 +130,7 @@ test('a restarted bot still echoes and runs the queue it did not see', async () 
   const thread = await startSlowThread('Restart during queue')
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   await user.sendMessage({ content: 'Survives restart queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ emoji: '⏳' })
   await bot.stop()
   bot = await startTestBot({ dataDir, twin, server })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'queued one ok' })
@@ -144,8 +143,6 @@ test('a restarted bot still echoes and runs the queue it did not see', async () 
     --- from: user (tommy)
     Survives restart queued-one. queue
     --- from: assistant (TestBot)
-    [reply to tommy: Survives restart queued-one. queue]
-    -# Queued at position 1. Delete the original message to remove it, or use /clear-queue position:1
     slow-done
     [reply to tommy: Survives restart queued-one. queue]
     -# Queued message sent

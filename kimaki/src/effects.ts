@@ -7,6 +7,7 @@
 // Interactive prompts: `show` remembers the posted message IDs under its key
 // (per thread), `edit` with the same key replaces them and forgets the key.
 // An edit for a key this process never showed (posted before a restart) does nothing.
+// `react` targets a Discord message, or the first message of a key (queue echoes).
 //
 // Live answers (btw): `live` posts its text under a key, later ones with the same
 // key edit those messages and post more replies when the text outgrows them.
@@ -24,6 +25,7 @@ import { promisify } from 'node:util'
 import {
   ComponentType,
   MessageFlags,
+  Routes,
   type APIMessageTopLevelComponent,
   type MessageEditOptions,
   type Client,
@@ -106,7 +108,7 @@ type ThreadWorker = {
   typing: ReturnType<typeof setInterval> | null
   // Bumped by dispose(): effects taken before it are dropped.
   generation: number
-  // Prompt key -> IDs of its posted messages, until edited. The only
+  // Prompt key -> IDs of its posted messages, until edited or a final react. The only
   // Discord facts kept in memory (spec 6.3 #4).
   prompts: Map<string, readonly string[]>
   // Live answer key -> its posted messages, until its final state.
@@ -373,6 +375,27 @@ export function createEffectsRunner({
     if (posted) await refreshTyping(threadId)
   }
 
+  // Unicode emoji only. A message deleted meanwhile (Unknown Message) is only logged.
+  async function react(threadId: string, effect: Extract<Effect, { type: 'react' }>) {
+    const thread = worker(threadId)
+    const messageId = effect.messageId ?? thread.prompts.get(effect.key)?.[0]
+    if (effect.final) thread.prompts.delete(effect.key)
+    if (lifecycle.closed) return
+    if (messageId) {
+      const route = (emoji: string) => Routes.channelMessageOwnReaction(threadId, messageId, encodeURIComponent(emoji))
+      for (const emoji of effect.remove) {
+        const removed = await discord.rest.delete(route(emoji)).catch((e: Error) => e)
+        if (removed instanceof Error) logger.warn(`removing ${emoji} from ${messageId} failed`, removed)
+      }
+      const added = effect.add ? await discord.rest.put(route(effect.add)).catch((e: Error) => e) : null
+      if (added instanceof Error) logger.warn(`reacting ${effect.add} on ${messageId} failed`, added)
+    }
+    if (effect.reply === undefined) return
+    // A key from before a restart: the reply still marks the moment, without a reference.
+    await post({ threadId, options: { content: effect.reply, ...(messageId && { reply: { messageReference: messageId, failIfNotExists: false } }) }, notify: false })
+    await refreshTyping(threadId)
+  }
+
   // A bot message ends the typing indicator in the Discord UI.
   async function refreshTyping(threadId: string) {
     if (worker(threadId).typing) await pulseTyping(threadId)
@@ -412,13 +435,9 @@ export function createEffectsRunner({
         const message = effect.messages[index] ?? effect.messages[effect.messages.length - 1]
         if (channel && message) await edit({ channel, messageId, message })
       }
-      if (effect.reply === undefined) return
-      // A key from before a restart: the reply still marks the moment, without a reference.
-      const replyTo = effect.replyTo ?? ids[0]
-      await post({ threadId, options: { content: effect.reply, ...(replyTo && { reply: { messageReference: replyTo, failIfNotExists: false } }) }, notify: false })
-      await refreshTyping(threadId)
       return
     }
+    if (effect.type === 'react') return react(threadId, effect)
     if (effect.type === 'show') {
       const ids: string[] = []
       for (const [index, message] of effect.messages.entries()) {

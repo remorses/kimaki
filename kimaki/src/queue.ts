@@ -1,20 +1,21 @@
 // Queue feature (spec 9.2, 27.6): the native OpenCode inbox shown in Discord.
 // Kimaki keeps no queue of its own; this slice only mirrors inbox events of
-// the root session to render them:
+// the root session to render them. While it waits, the status is a bot reaction
+// on the queued message; only its start posts a message, so the answer is easy to find:
 //
-//   inbox.enqueued (queue, while busy) ─▶ "Queued at position N" ack
+//   inbox.enqueued (queue, while busy) ─▶ ⏳ on the user message
 //   inbox.enqueued (steer, echo)       ─▶ the echo line (wakes, scheduled runs, TUI prompts)
-//   inbox.delivered (or promoted)      ─▶ "Queued message sent" reply to the user message, ack says "Queued"
-//   inbox.cancelled                    ─▶ ack says "Removed from queue"
+//   inbox.delivered (or promoted)      ─▶ ⏳ goes, "Queued message sent" replies to the message
+//   inbox.cancelled                    ─▶ ⏳ becomes 🗑️
+//   edit of a queued message           ─▶ nothing: a new item replaces it, the ⏳ stays
 //
-// Every acked item gets that reply when it starts, in threads and coordinator
-// channels alike. The prompt text is never posted again. Prompts without a Discord
-// message (CLI, routines, TUI) have nothing for the ack to reply to: the ack
-// shows the full prompt, and the "Queued message sent" reply goes to the ack.
+// The prompt text is never posted again. Prompts without a Discord message
+// (CLI, routines, TUI) post their echo when queued; the reactions and the reply go to it.
 //
-// A queued prompt's inbox ID is msg_discord_<messageId> (prompt.ts), so a
-// message delete or an edit maps to the item by ID alone. Items without a
-// Discord source message (/queue, CLI, commands) are removed with /clear-queue.
+// An edit of a queued message queues the new text first, then cancels the old
+// item (prompt.ts requeueEdited). While both wait they share the messageId, so
+// the slice sees a replacement and stays silent. Items without a user's Discord
+// message (/queue, CLI, TUI, routines) are removed with /clear-queue.
 // The Discord handlers live in ingress.ts: this file must not import writers.
 
 import type { JsonValue, SessionInboxInfo, V2Event } from '@opencode/client'
@@ -38,9 +39,8 @@ export type PendingInput = {
   messageId: string | null
   // Every answer text of its run replies to this message. Only in a coordinator channel:
   // a thread holds one conversation, so turns need no extra delimiter there.
-  // Not for acked items: their "Queued message sent" reply marks the start.
   replyTo: string | null
-  // An ack was posted; only acked items get an echo when they start.
+  // It waited behind a run: it got the queued reaction (and its echo, without a Discord message).
   acked: boolean
   // Line from the prompt metadata (scheduled runs) or for prompts sent outside Discord; shown on delivery even without an ack.
   echo: string | null
@@ -141,26 +141,27 @@ export function formatCleared({ status, texts }: { status: string; texts: readon
   return cut([asSubtext(status), ...previews].join('\n'), DISCORD_TEXT_LIMIT)
 }
 
-// The ack of a prompt with a Discord message replies to it. Without one (CLI,
-// routines, TUI) the ack itself shows the prompt, and its status line below.
-function ackContent(item: PendingInput, status: string | null): string {
-  if (item.messageId) return asSubtext(status ?? '')
-  const line = status ? `\n${asSubtext(status)}` : ''
-  return `${cut(subtext(item.echo ?? echoLine(item)), DISCORD_TEXT_LIMIT - line.length)}${line}`
-}
+// Bot reactions that show where a queued prompt is: waiting, or taken out.
+export const QUEUE_REACTIONS = { queued: '⏳', removed: '🗑️' } as const
 
 type Slice = { draft: Draft<ThreadView>; emit: Emit }
 
-function closeAck({ emit }: Slice, item: PendingInput, status: string) {
-  if (item.acked) emit({ type: 'edit', key: ackKey(item.inboxID), messages: [textOnly(ackContent(item, status))] })
+// Swaps the queued reaction of an acked item for `next`, on its Discord message or its echo.
+function settle({ emit, item, next, reply }: Pick<Slice, 'emit'> & { item: PendingInput; next: string | null; reply?: string }) {
+  if (!item.acked) return
+  emit({ type: 'react', key: ackKey(item.inboxID), messageId: item.messageId, add: next, remove: [QUEUE_REACTIONS.queued], final: true, reply })
 }
 
-// An acked item starts running. The user message (or the ack without one)
-// already shows the prompt: a reply to it marks where it runs, instead of a
-// second copy. Also in a coordinator, where the answer may post no text (IDLE).
-function markStarted({ emit }: Slice, item: PendingInput) {
-  const ack = textOnly(ackContent(item, item.messageId ? 'Queued' : null))
-  emit({ type: 'edit', key: ackKey(item.inboxID), messages: [ack], reply: asSubtext('Queued message sent'), replyTo: item.messageId })
+// An acked item starts running. The message (or the echo without one) already
+// shows the prompt: a reply to it marks where its answer starts, no second copy.
+// Also in a coordinator, where the answer may post no text (IDLE).
+function markStarted({ emit, item }: Pick<Slice, 'emit'> & { item: PendingInput }) {
+  settle({ emit, item, next: null, reply: asSubtext('Queued message sent') })
+}
+
+// Another queued item of the same Discord message: the edit that replaces `item`.
+function replacement(draft: Draft<ThreadView>, item: Pick<PendingInput, 'inboxID' | 'messageId'>) {
+  return draft.inbox.some((other) => other.delivery === 'queue' && other.inboxID !== item.inboxID && other.messageId !== null && other.messageId === item.messageId)
 }
 
 // Removes the item from the inbox; returns it when it was still queued.
@@ -185,7 +186,10 @@ export function enqueueInput(
   // Idle with nothing pending: OpenCode runs it at once, like a normal message.
   const acked = item.delivery === 'queue' && (busy || draft.inbox.length > 0)
   const pending: PendingInput = { inboxID, delivery: item.delivery, ...meta, acked }
+  // An edit of a queued message: its ⏳ is already there.
+  const edit = item.delivery === 'queue' && replacement(draft, pending)
   draft.inbox.push(pending)
+  if (edit) return
   if (item.delivery !== 'queue') {
     if (!meta.echo) return
     emit({ type: 'send', text: meta.echo, echo: true })
@@ -193,54 +197,58 @@ export function enqueueInput(
     return
   }
   if (!acked) return
-  const position = queuedItems(draft).length
-  const remove = meta.messageId ? 'Delete the original message to remove it, or use' : 'Remove it with'
-  const ack = textOnly(ackContent(pending, `Queued at position ${position}. ${remove} /clear-queue position:${position}`))
-  emit({ type: 'show', key: ackKey(inboxID), messages: [ack], replyTo: meta.messageId, notify: false, echo: true })
+  const key = ackKey(inboxID)
+  // Without a Discord message the prompt is not in the thread yet: its echo carries the reactions.
+  if (!meta.messageId) {
+    emit({ type: 'show', key, messages: [textOnly(cut(subtext(meta.echo ?? echoLine(meta)), DISCORD_TEXT_LIMIT))], replyTo: null, notify: false, echo: true })
+  }
+  emit({ type: 'react', key, messageId: meta.messageId, add: QUEUE_REACTIONS.queued, remove: [], final: false })
 }
 
 export function deliverQueued(slice: Slice & { inboxID: string }) {
   const item = takeQueued(slice, slice.inboxID)
   if (!item || (!item.acked && !item.echo)) return
   slice.draft.lastKind = null
-  if (item.acked) return markStarted(slice, item)
+  if (item.acked) return markStarted({ emit: slice.emit, item })
   slice.emit({ type: 'send', text: item.echo ?? formatEcho(item), echo: true })
 }
 
 export function cancelQueued(slice: Slice & { inboxID: string }) {
   const item = takeQueued(slice, slice.inboxID)
-  if (item) closeAck(slice, item, 'Removed from queue')
+  if (item && !replacement(slice.draft, item)) settle({ emit: slice.emit, item, next: QUEUE_REACTIONS.removed })
 }
 
 // Promoted to steer: it leaves the queue and runs at the next step, without an echo.
 export function promoteQueued(slice: Slice & { inboxID: string }) {
   const item = slice.draft.inbox.find((candidate) => candidate.inboxID === slice.inboxID)
   if (item?.delivery !== 'queue') return
-  if (item.acked) markStarted(slice, { ...item })
+  markStarted({ emit: slice.emit, item: { ...item } })
   item.delivery = 'steer'
 }
 
 // After a (re)connect: the inbox as OpenCode has it now. Items this view does
-// not know were queued while the bot was away; their acks, if any, are from
+// not know were queued while the bot was away; their reactions, if any, are from
 // an older process, so they count as acked for the echo.
 export function hydrateQueue(slice: Slice & { inbox: readonly SessionInboxInfo[] }) {
   const { draft, inbox } = slice
   const users = inbox.filter((item) => item.type === 'user')
-  const pending = new Set(users.map((item) => item.id))
-  for (const item of queuedItems(draft)) {
-    if (!pending.has(item.inboxID)) closeAck(slice, { ...item }, 'No longer queued')
-  }
+  const gone = queuedItems(draft).filter((item) => !users.some((user) => user.id === item.inboxID)).map((item) => ({ ...item }))
   const known = new Map(draft.inbox.map((item) => [item.inboxID, { ...item }]))
   draft.inbox = users.map((item): PendingInput => {
     const existing = known.get(item.id)
     if (existing?.delivery === item.delivery) return existing
     if (existing?.delivery === 'queue' && item.delivery === 'steer') {
-      if (existing.acked) markStarted(slice, existing)
+      markStarted({ emit: slice.emit, item: existing })
       return { ...existing, delivery: 'steer' }
     }
     const { external: _external, ...fields } = promptFields({ payload: item.payload, channelId: draft.channelId })
     return { inboxID: item.id, delivery: item.delivery, ...fields, acked: item.delivery === 'queue' }
   })
+  // Gone while disconnected, sent or removed: only the queued reaction is known to be wrong,
+  // unless an edit replaced the item and still waits.
+  for (const item of gone) {
+    if (!replacement(draft, item)) settle({ emit: slice.emit, item, next: null })
+  }
 }
 
 export function queuedItemFor(bot: Bot, { threadId, messageId }: { threadId: string; messageId: string }) {

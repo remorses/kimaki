@@ -1,5 +1,5 @@
 // Phase 3: the queue on the native OpenCode inbox. `. queue` waits for the run,
-// message delete/edit and /clear-queue change the inbox. Other sources
+// message delete, edit and /clear-queue change the inbox. Other sources
 // (CLI, TUI, promotion) are in queue-sources.e2e.
 
 import fs from 'node:fs'
@@ -17,7 +17,6 @@ import {
   startTwin,
   tempDataDir,
   textParts,
-  waitFor,
   waitForBotMessageContaining,
   waitForFooter,
   warmUp,
@@ -75,15 +74,9 @@ async function startSlowThread(content: string) {
   return thread
 }
 
-// The queue ack is a reply to the queued message.
-async function waitForAck({ threadId, messageId }: { threadId: string; messageId: string }) {
-  return waitFor({
-    label: `queue ack of ${messageId}`,
-    check: async () => {
-      const messages = await twin.discord.thread(threadId).getMessages()
-      return messages.find((message) => message.message_reference?.message_id === messageId)
-    },
-  })
+// A queued message gets the bot's ⏳ reaction.
+async function waitForQueued({ threadId, messageId }: { threadId: string; messageId: string }) {
+  return twin.discord.thread(threadId).waitForBotReaction({ messageId, emoji: '⏳' })
 }
 
 // Polls 200ms: the text must never appear in the thread.
@@ -95,11 +88,11 @@ async function expectNever({ threadId, text }: { threadId: string; text: string 
   }
 }
 
-test('. queue waits for the run, acks with position, replies to the message when it starts', async () => {
+test('. queue waits for the run: ⏳ on the message while it waits, a reply to it when it starts', async () => {
   const thread = await startSlowThread('Queue after me')
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   const first = await user.sendMessage({ content: 'First queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
+  await waitForQueued({ threadId: thread.id, messageId: first.id })
   const second = await user.sendMessage({ content: 'Second queued-two. queue' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'queued two ok' })
   await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 3 })
@@ -110,14 +103,8 @@ test('. queue waits for the run, acks with position, replies to the message when
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     --- from: user (tommy)
     First queued-one. queue
-    --- from: assistant (TestBot)
-    [reply to tommy: First queued-one. queue]
-    -# Queued
-    --- from: user (tommy)
     Second queued-two. queue
     --- from: assistant (TestBot)
-    [reply to tommy: Second queued-two. queue]
-    -# Queued
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
     [reply to tommy: First queued-one. queue]
@@ -134,27 +121,38 @@ test('. queue waits for the run, acks with position, replies to the message when
   expect(sent.map((message) => message.message_reference?.message_id)).toEqual([first.id, second.id])
 })
 
-test('message delete takes items out of the queue, edit re-queues', async () => {
-  const thread = await startSlowThread('Queue edits')
+test('message delete takes items out of the queue', async () => {
+  const thread = await startSlowThread('Queue deletes')
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   const removed = await user.sendMessage({ content: 'Remove me queued-one. queue' })
-  const ack = await waitForAck({ threadId: thread.id, messageId: removed.id })
-  expect(ack.components ?? []).toEqual([])
+  await waitForQueued({ threadId: thread.id, messageId: removed.id })
   await user.deleteMessage({ messageId: removed.id })
-  await waitFor({
-    label: 'ack of the deleted message settles',
-    check: async () => {
-      const messages = await twin.discord.thread(thread.id).getMessages()
-      return messages.find((message) => message.id === ack.id && message.content.includes('Removed from queue'))
-    },
-  })
+  const kept = await user.sendMessage({ content: 'Keep me queued-two. queue' })
+  await waitForQueued({ threadId: thread.id, messageId: kept.id })
+  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'queued two ok' })
+  await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 2 })
+  expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Queue deletes slow-marker
+    --- from: assistant (TestBot)
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    --- from: user (tommy)
+    Keep me queued-two. queue
+    --- from: assistant (TestBot)
+    slow-done
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# Queued message sent
+    queued two ok
+    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+  `)
+  await expectNever({ threadId: thread.id, text: 'queued one ok' })
+})
 
-  const deleted = await user.sendMessage({ content: 'Delete me queued-two. queue' })
-  await waitForAck({ threadId: thread.id, messageId: deleted.id })
-  await user.deleteMessage({ messageId: deleted.id })
-
-  const edited = await user.sendMessage({
-    content: 'Old text. queue',
+test('an edit of a queued message replaces it silently; an edit of a prompt that ran gets 🔒', async () => {
+  const thread = await startSlowThread('Queue edits')
+  const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
+  const queued = await user.sendMessage({
+    content: 'Original queued-one. queue',
     attachments: [
       {
         id: '1',
@@ -166,48 +164,43 @@ test('message delete takes items out of the queue, edit re-queues', async () => 
       },
     ],
   })
-  await waitForAck({ threadId: thread.id, messageId: edited.id })
-  await user.editMessage({ messageId: edited.id, content: 'New text edited-marker. queue' })
-
+  await waitForQueued({ threadId: thread.id, messageId: queued.id })
+  await user.editMessage({ messageId: queued.id, content: 'Replacement edited-marker. queue' })
+  // The thread started from this message in the project channel; it already ran.
+  await twin.discord.channel(twin.channelId).user(TEST_USER_ID).editMessage({ messageId: thread.id, content: 'Queue edits, typo fixed slow-marker' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ messageId: thread.id, emoji: '🔒' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'edited ok' })
   await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 2 })
+  // No 🗑️ or 🔒 on the edited message: the replacement is silent.
   expect(await twin.discord.thread(thread.id).text({ showReplies: true })).toMatchInlineSnapshot(`
     "--- from: user (tommy)
-    Queue edits slow-marker
+    Queue edits, typo fixed slow-marker
+    [reactions: 🔒]
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
-    [reply to unknown message]
-    -# Removed from queue
-    [reply to unknown message]
-    -# Removed from queue
     --- from: user (tommy)
-    New text edited-marker. queue
+    Replacement edited-marker. queue
     [attachment: queued-notes.txt]
     --- from: assistant (TestBot)
-    [reply to tommy: New text edited-marker. queue]
-    -# Removed from queue
-    [reply to tommy: New text edited-marker. queue]
-    -# Queued
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
-    [reply to tommy: New text edited-marker. queue]
+    [reply to tommy: Replacement edited-marker. queue]
     -# Queued message sent
     edited ok
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
   await expectNever({ threadId: thread.id, text: 'queued one ok' })
-  await expectNever({ threadId: thread.id, text: 'queued two ok' })
-  // The re-queued prompt keeps the edited message's attachment.
+  // The new item keeps the edited message's attachment.
   const messages = await (await server.client()).message.list({ sessionID: bot.store.getState().roots[thread.id]! })
   const requeued = messages.data.find((message) => message.type === 'user' && JSON.stringify(message).includes('edited-marker'))
   expect(JSON.stringify(requeued)).toContain('queued-notes.txt')
 })
 
-test('a revoked user cannot replace a queued prompt', async () => {
+test('an edit of a user who cannot use Kimaki gets no reaction', async () => {
   const thread = await startSlowThread('Queue before revocation')
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   const queued = await user.sendMessage({ content: 'Original queued-one. queue' })
-  await waitForAck({ threadId: thread.id, messageId: queued.id })
+  await waitForQueued({ threadId: thread.id, messageId: queued.id })
   const guild = await bot.discord.guilds.fetch(twin.discord.guildId)
   const deny = await guild.roles.create({ name: 'no-kimaki' })
   const member = { guildId_userId: { guildId: twin.discord.guildId, userId: TEST_USER_ID } }
@@ -225,8 +218,6 @@ test('a revoked user cannot replace a queued prompt', async () => {
     --- from: user (tommy)
     Replacement edited-marker. queue
     --- from: assistant (TestBot)
-    [reply to tommy: Replacement edited-marker. queue]
-    -# Queued
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
     [reply to tommy: Replacement edited-marker. queue]
@@ -234,17 +225,16 @@ test('a revoked user cannot replace a queued prompt', async () => {
     queued one ok
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
   `)
-  expect(await twin.discord.thread(thread.id).text()).toContain('queued one ok')
-  expect(await twin.discord.thread(thread.id).text()).not.toContain('edited ok')
+  await expectNever({ threadId: thread.id, text: 'edited ok' })
 })
 
 test('/queue and /clear-queue', async () => {
   const thread = await startSlowThread('Slash queue')
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   await user.runSlashCommand({ name: 'queue', options: [{ name: 'message', type: 3, value: 'Slash queued-one' }] })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ text: 'Slash queued-one', emoji: '⏳' })
   await user.runSlashCommand({ name: 'queue', options: [{ name: 'message', type: 3, value: 'Slash queued-two' }] })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 2' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ text: 'Slash queued-two', emoji: '⏳' })
   await user.runSlashCommand({ name: 'clear-queue', options: [{ name: 'position', type: 4, value: 1 }] })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'queued two ok' })
   await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 2 })
@@ -254,11 +244,8 @@ test('/queue and /clear-queue', async () => {
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# » **tommy:** Slash queued-one
-    [reply to TestBot: -# » **tommy:** Slash queued-one]
-    -# Removed from queue
+    [reactions: 🗑️]
     -# » **tommy:** Slash queued-two
-    [reply to TestBot: -# » **tommy:** Slash queued-two]
-    -# Queued
     -# Cleared 1 queued message
     -# » Slash queued-one
     slow-done

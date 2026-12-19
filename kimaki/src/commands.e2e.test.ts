@@ -287,8 +287,6 @@ test('/queue-command queues an OpenCode command after the current run', async ()
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ plan*
     -# » **tommy:** /later please
-    [reply to TestBot: -# » **tommy:** /later please]
-    -# Queued
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
     [reply to TestBot: -# » **tommy:** /later please]

@@ -249,33 +249,33 @@ export async function clearQueue(
 
 export { abort } from './abort.ts'
 
-// An edited queued message: cancel the old item, queue the new text at the end.
+// An edited queued message: queue the new text, then cancel the old item. In this order both
+// wait for a moment with the same message, so the queue slice keeps the ⏳ and shows nothing (queue.ts).
+// OpenCode can change neither an item's text nor its position: the new text waits at the end.
+// false: the edit cannot apply, because the new text is no queued prompt or the old item started meanwhile.
 export async function requeueEdited(
   bot: Bot,
   { message, inboxID, files }: { message: Message; inboxID: string; files: readonly PromptFile[] },
-) {
+): Promise<OpenCodeUnavailableError | OpenCodeError | boolean> {
   const route = parseTextMessage({ content: message.content })
+  const text = route === null ? (files.length > 0 ? '' : null) : route.kind === 'queue' || route.kind === 'steer' ? route.text : null
+  if (text === null) return false
   const sessionId = rootSession(bot, message.channelId)
   if (sessionId instanceof Error) return sessionId
-  const cancelled = await cancelQueuedPrompt(bot, { threadId: message.channelId, inboxID })
-  if (cancelled instanceof Error) return cancelled
-  const text = route?.kind === 'queue' || route?.kind === 'steer' ? route.text : files.length > 0 ? '' : null
-  if (text === null) return
   const author = { id: message.author.id, username: message.author.username }
   logPrompt({ route: { kind: 'queue', text }, author, target: `edited message in ${message.channelId}`, files })
+  // IDs are unique per item: every edit gets its own.
+  const id = `${promptIdForMessage(message.id)}_e${message.editedTimestamp ?? Date.now()}`
   const thread = message.channel.isThread() ? message.channel : null
-  return prompt(bot, {
-    sessionId,
-    threadId: message.channelId,
-    threadName: thread?.name ?? '',
-    text,
-    author,
-    messageId: message.id,
-    delivery: 'queue',
-    files,
-    // IDs are unique per item: every edit gets its own.
-    id: `${promptIdForMessage(message.id)}_e${message.editedTimestamp ?? Date.now()}`,
-  })
+  const queued = await prompt(bot, { sessionId, threadId: message.channelId, threadName: thread?.name ?? '', text, author, messageId: message.id, delivery: 'queue', files, id })
+  if (queued instanceof Error) return queued
+  const cancelled = await cancelQueuedPrompt(bot, { threadId: message.channelId, inboxID })
+  if (!(cancelled instanceof Error)) return true
+  // The old item started meanwhile: the edit came too late, so its copy must not run too.
+  logger.warn(`edit of queued ${message.id} came too late`, cancelled)
+  const dropped = await cancelQueuedPrompt(bot, { threadId: message.channelId, inboxID: id })
+  if (dropped instanceof Error) return dropped
+  return false
 }
 
 // `!cmd` (spec 9.2.1): native session.shell, not interrupting and not

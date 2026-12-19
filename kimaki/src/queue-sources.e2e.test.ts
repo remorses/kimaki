@@ -123,7 +123,7 @@ test('a prompt queued from the TUI shows its text, then a reply to it when it ru
 test('a queued item the TUI sends now (steer) gets its reply when promoted, once', async () => {
   const thread = await startSlowThread('Promote me')
   const queued = await twin.discord.thread(thread.id).user(TEST_USER_ID).sendMessage({ content: 'Run me now queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ emoji: '⏳' })
   const client = await server.client()
   await client.session.inbox.update({ sessionID: rootOf(thread.id), inboxID: `msg_discord_${queued.id}`, delivery: 'steer' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'queued one ok' })
@@ -137,8 +137,6 @@ test('a queued item the TUI sends now (steer) gets its reply when promoted, once
     Run me now queued-one. queue
     --- from: assistant (TestBot)
     [reply to tommy: Run me now queued-one. queue]
-    -# Queued
-    [reply to tommy: Run me now queued-one. queue]
     -# Queued message sent
     slow-done
     queued one ok
@@ -150,7 +148,7 @@ test('a plain message while an item waits runs first, then the queued item gets 
   const thread = await startSlowThread('Steer past the queue')
   const user = twin.discord.thread(thread.id).user(TEST_USER_ID)
   await user.sendMessage({ content: 'Later queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'position 1' })
+  await twin.discord.thread(thread.id).waitForBotReaction({ emoji: '⏳' })
   await user.sendMessage({ content: 'Now steer-marker' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: thread.id, text: 'queued one ok' })
   await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 2 })
@@ -161,10 +159,6 @@ test('a plain message while an item waits runs first, then the queued item gets 
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     --- from: user (tommy)
     Later queued-one. queue
-    --- from: assistant (TestBot)
-    [reply to tommy: Later queued-one. queue]
-    -# Queued
-    --- from: user (tommy)
     Now steer-marker
     --- from: assistant (TestBot)
     steer ok

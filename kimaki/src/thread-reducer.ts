@@ -186,9 +186,11 @@ export type Effect =
   | { type: 'footer'; channelId: string; directory: string; durationMs: number; contextTokens: number; contextLimit: number | null; model: ModelRef; agent: string | null; notify: boolean; backgroundShells: number; backgroundTasks: number }
   // Posts the messages in order; the first replies to `replyTo` when set. `echo`: holds user text, no mentions.
   | { type: 'show'; key: string; messages: readonly UiMessage[]; replyTo: string | null; notify: boolean; echo?: boolean }
-  // Edits the messages `show` posted under `key` (by index; the last one covers the rest),
-  // then posts `reply` as a reply to `replyTo`, or to the first of them when null.
-  | { type: 'edit'; key: string; messages: readonly UiMessage[]; reply?: string; replyTo?: string | null }
+  // Edits the messages `show` posted under `key` (by index; the last one covers the rest).
+  | { type: 'edit'; key: string; messages: readonly UiMessage[] }
+  // The bot's own reactions on `messageId`, or on the first message `show` posted under `key`:
+  // each of `remove` comes off, then `add` goes on, then `reply` replies to that message. `final` forgets `key`.
+  | { type: 'react'; key: string; messageId: string | null; add: string | null; remove: readonly string[]; final: boolean; reply?: string }
   // Marks the root execution that went idle at `idle` as read in OpenCode, once
   // the lines before it are posted. Bots cannot see Discord read state.
   | { type: 'viewed'; sessionId: string; idle: number }

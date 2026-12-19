@@ -37,11 +37,15 @@ There are two ways to queue, with the same result:
 
 The suffix is removed before the prompt reaches the agent, so `fix the test. queue` is sent as `fix the test`. Attachments on the message are queued with it.
 
-If the session is **busy**, the message waits and Kimaki replies with its position:
+If the session is **busy**, the message waits and Kimaki reacts to it with ⏳. No extra message is posted.
 
-```
--# Queued at position 1. Delete the original message to remove it, or use /clear-queue position:1
-```
+| Reaction | Meaning |
+| --- | --- |
+| ⏳ | waits in the queue |
+| 🗑️ | removed from the queue (`/clear-queue`, `/abort`) |
+| 🔒 | you edited a message that already ran, the agent keeps the text as first sent |
+
+Prompts queued from outside Discord (`kimaki send`, routines, the OpenCode TUI) have no Discord message: Kimaki posts the prompt text once and the reactions go on that message.
 
 If the session is **idle** and nothing else waits, the message runs at once, like a normal message.
 
@@ -49,7 +53,7 @@ The queue exists in a session thread and in a coordinator channel. In a project 
 
 ## When a queued message is sent
 
-When the run finishes, OpenCode starts the next queued message. Kimaki changes the position reply to `Queued` and replies to your message, so the answer below it is easy to find. The text is not posted again:
+When the run finishes, OpenCode starts the next queued message. Kimaki removes the ⏳ and replies to your message, so the answer below it is easy to find. The text is not posted again:
 
 ```
 ↳ -# Queued message sent
@@ -57,12 +61,14 @@ When the run finishes, OpenCode starts the next queued message. Kimaki changes t
 
 ## Editing a queued message
 
-**Edit the Discord message** while it still waits, and Kimaki replaces the queued prompt with the new text. The edited message goes to the **end** of the queue and gets a new position reply.
+Editing a queued message changes the queued prompt: the agent gets the new text. The ⏳ stays, nothing else is posted. The edited prompt moves to the **end** of the queue, because OpenCode cannot change the text of a queued item in place.
+
+Editing a message that already ran (a prompt or a `!` command) changes nothing. Kimaki reacts with 🔒 to show the edit was not applied.
 
 ## Removing a queued message
 
-- **Delete** the original Discord message. Kimaki changes the position reply to `Removed from queue`.
-- Run **`/clear-queue position:N`** to remove one item. Position 1 is the next one to run.
+- **Delete** the original Discord message.
+- Run **`/clear-queue position:N`** to remove one item. Position 1 is the next one to run. The message gets 🗑️.
 - Run **`/clear-queue`** with no position to remove all queued messages.
 
 **`/abort`** stops the current run and also clears the queue.

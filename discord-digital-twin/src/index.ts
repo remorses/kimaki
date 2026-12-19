@@ -33,6 +33,8 @@ import {
   startServer,
   stopServer,
   pinMessage,
+  withReactions,
+  setReaction,
   setThreadMember,
   startThreadFromMessage,
   type ServerComponents,
@@ -638,17 +640,7 @@ export class DigitalDiscord {
     remove = false,
   }: { channelId: string; messageId: string; userId: string; emoji: string; remove?: boolean }): Promise<void> {
     if (!this.server) throw new Error('Server not started')
-    const channel = await this.prisma.channel.findUniqueOrThrow({ where: { id: channelId } })
-    const key = { messageId_userId_emoji: { messageId, userId, emoji } }
-    if (remove) await this.prisma.reaction.deleteMany({ where: { messageId, userId, emoji } })
-    else await this.prisma.reaction.upsert({ where: key, create: { messageId, userId, emoji }, update: {} })
-    this.server.gateway.broadcast(remove ? GatewayDispatchEvents.MessageReactionRemove : GatewayDispatchEvents.MessageReactionAdd, {
-      user_id: userId,
-      channel_id: channelId,
-      message_id: messageId,
-      guild_id: channel.guildId ?? undefined,
-      emoji: { id: null, name: emoji },
-    })
+    await setReaction({ prisma: this.prisma, gateway: this.server.gateway, channelId, messageId, userId, emoji, on: !remove })
   }
 
   // A user pins or unpins a message in the Discord UI.
@@ -1523,6 +1515,7 @@ export class ChannelScope {
    *   message content
    *   --- from: assistant (BotName)
    *   reply content
+   *   [reactions: ⏳, 👍 2]
    *   [typing]
    *
    * @param deterministicFooters - When true (default), replaces non-deterministic
@@ -1675,6 +1668,9 @@ export class ChannelScope {
       for (const attachment of attachments) {
         lines.push(`[attachment: ${attachment.filename}]`)
       }
+      // Like the chips under a Discord message: each emoji, with its count when more than one user reacted.
+      const reactions = (msg.reactions ?? []).map((reaction) => `${reaction.emoji.name}${reaction.count > 1 ? ` ${reaction.count}` : ''}`)
+      if (reactions.length > 0) lines.push(`[reactions: ${reactions.join(', ')}]`)
     }
     return lines.join('\n')
   }
@@ -1709,7 +1705,7 @@ export class ChannelScope {
         messageToAPI(msg, author, channel?.guildId ?? undefined),
       )
     }
-    return result
+    return withReactions({ prisma: this.discord.prisma, messages: result, viewerId: this.discord.botUserId })
   }
 
   getTypingEvents(): DigitalDiscordTypingEvent[] {
@@ -1847,6 +1843,18 @@ export class ChannelScope {
     throw new Error(
       `Timed out waiting for message in channel ${this.channelId}`,
     )
+  }
+
+  // Waits until the bot has reacted with `emoji` on a message: the one with `messageId`,
+  // else one whose content includes `text`, else any.
+  async waitForBotReaction({ emoji, messageId, text, timeout = 10000 }: { emoji: string; messageId?: string; text?: string; timeout?: number }): Promise<APIMessage> {
+    return this.waitForMessage({
+      timeout,
+      predicate: (message) =>
+        (messageId === undefined || message.id === messageId) &&
+        (text === undefined || message.content.includes(text)) &&
+        (message.reactions ?? []).some((reaction) => reaction.me && reaction.emoji.name === emoji),
+    })
   }
 
   async waitForBotReply({ timeout = 10000 }: { timeout?: number } = {}): Promise<APIMessage> {

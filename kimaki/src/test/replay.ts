@@ -83,9 +83,11 @@ export function effectLines(effects: Effect[]): string[] {
       const reply = effect.replyTo ? ` reply to ${effect.replyTo}` : ''
       return `[show ${effect.key}${reply}] ${effect.messages.map(uiLine).join(' | ')}`
     }
-    if (effect.type === 'edit') {
-      const reply = effect.reply === undefined ? [] : [`[reply to ${effect.replyTo ?? effect.key}] ${effect.reply}`]
-      return [`[edit ${effect.key}] ${effect.messages.map(uiLine).join(' | ')}`, ...reply]
+    if (effect.type === 'edit') return `[edit ${effect.key}] ${effect.messages.map(uiLine).join(' | ')}`
+    if (effect.type === 'react') {
+      const changes = [...effect.remove.map((emoji) => `-${emoji}`), ...(effect.add ? [`+${effect.add}`] : [])]
+      const reply = effect.reply === undefined ? [] : [`[reply to ${effect.messageId ?? effect.key}] ${effect.reply}`]
+      return [`[react ${effect.messageId ?? effect.key}] ${changes.join(' ')}`, ...reply]
     }
     // Tests have no git checkout: the branch is always main. The channel runs build in /project.
     if (effect.type === 'footer') {

@@ -24,6 +24,7 @@ import type {
   APIGuild,
   APIGuildMember,
   APIMessage,
+  APIReaction,
   APIRole,
   APIThreadList,
   RESTGetAPIGatewayBotResult,
@@ -217,6 +218,29 @@ export async function withThreads(prisma: PrismaClient, messages: APIMessage[]):
   })
 }
 
+// Like Discord: a message with reactions lists one entry per emoji, in the order
+// each was first added, with the count and whether `viewerId` reacted.
+export async function withReactions({ prisma, messages, viewerId }: { prisma: PrismaClient; messages: APIMessage[]; viewerId: string }): Promise<APIMessage[]> {
+  if (messages.length === 0) return messages
+  const reactions = await prisma.reaction.findMany({ where: { messageId: { in: messages.map((message) => message.id) } }, orderBy: { id: 'asc' } })
+  if (reactions.length === 0) return messages
+  return messages.map((message) => {
+    const own = reactions.filter((reaction) => reaction.messageId === message.id)
+    if (own.length === 0) return message
+    const emojis = [...new Set(own.map((reaction) => reaction.emoji))]
+    const entries = emojis.map((emoji): APIReaction => {
+      const users = own.filter((reaction) => reaction.emoji === emoji).map((reaction) => reaction.userId)
+      return { count: users.length, count_details: { burst: 0, normal: users.length }, me: users.includes(viewerId), me_burst: false, emoji: { id: null, name: emoji }, burst_colors: [] }
+    })
+    return { ...message, reactions: entries }
+  })
+}
+
+// Messages as a REST read returns them to the bot: with their threads and reactions.
+async function readMessages({ prisma, messages, botUserId }: { prisma: PrismaClient; messages: APIMessage[]; botUserId: string }): Promise<APIMessage[]> {
+  return withReactions({ prisma, messages: await withThreads(prisma, messages), viewerId: botUserId })
+}
+
 // POST /channels/:id/messages/:id/threads, shared with simulated users.
 export async function startThreadFromMessage({
   prisma,
@@ -302,6 +326,46 @@ export async function setThreadMember({
     ...(member ? { added_members: [threadMemberToAPI(member)] } : { removed_member_ids: [userId] }),
   })
   return true
+}
+
+// Add or remove one user's unicode reaction. Like Discord, both answer 204 even
+// when nothing changes, and only a change dispatches MESSAGE_REACTION_ADD or
+// MESSAGE_REACTION_REMOVE. Shared with simulated users.
+export async function setReaction({
+  prisma,
+  gateway,
+  channelId,
+  messageId,
+  userId,
+  emoji,
+  on,
+}: {
+  prisma: PrismaClient
+  gateway: DiscordGateway
+  channelId: string
+  messageId: string
+  userId: string
+  emoji: string
+  on: boolean
+}): Promise<void> {
+  const channel = await prisma.channel.findUnique({ where: { id: channelId } })
+  if (!channel) throw unknownChannel()
+  const message = await prisma.message.findUnique({ where: { id: messageId } })
+  if (!message || message.channelId !== channelId) throw unknownMessage()
+  // Atomic, so two identical requests at once change one row and dispatch one event.
+  const changed = on
+    ? await prisma.$executeRaw`INSERT OR IGNORE INTO "Reaction" ("messageId", "userId", "emoji") VALUES (${messageId}, ${userId}, ${emoji})`
+    : (await prisma.reaction.deleteMany({ where: { messageId, userId, emoji } })).count
+  if (changed === 0) return
+  const guildId = channel.guildId ?? undefined
+  const base = { user_id: userId, channel_id: channelId, message_id: messageId, guild_id: guildId, emoji: { id: null, name: emoji }, burst: false, type: 0 }
+  if (!on) return gateway.broadcast(GatewayDispatchEvents.MessageReactionRemove, base)
+  const member = guildId ? await prisma.guildMember.findUnique({ where: { guildId_userId: { guildId, userId } }, include: { user: true } }) : null
+  gateway.broadcast(GatewayDispatchEvents.MessageReactionAdd, {
+    ...base,
+    message_author_id: message.authorId,
+    ...(member && { member: memberToAPI(member) }),
+  })
 }
 
 // Pin or unpin: MESSAGE_UPDATE and CHANNEL_PINS_UPDATE, plus Discord's
@@ -464,7 +528,8 @@ export function createServer({
     const row = await prisma.message.update({
       where: { id: message.id },
       data: {
-        content: body.content ?? message.content,
+        // `content: null` clears it, like Discord (an edit into Components V2 sends that).
+        content: body.content === undefined ? message.content : (body.content ?? ''),
         ...(!thinking && { editedTimestamp: new Date() }),
         attachments: JSON.stringify(attachments),
         ...(body.embeds && { embeds: JSON.stringify(body.embeds) }),
@@ -912,7 +977,7 @@ export function createServer({
         }
         const message = await findMessageIn({ channelId: channel.id, messageId: params.message_id })
         if (!message) throw unknownMessage()
-        const [apiMessage] = await withThreads(prisma, [await serializeMessage(message)])
+        const [apiMessage] = await readMessages({ prisma, messages: [await serializeMessage(message)], botUserId })
         return apiMessage!
       },
     })
@@ -999,7 +1064,7 @@ export function createServer({
             : null
           result.push(messageToAPI(msg, author, guildId, member ?? undefined))
         }
-        return Response.json(await withThreads(prisma, result))
+        return Response.json(await readMessages({ prisma, messages: result, botUserId }))
       },
     })
     .route({
@@ -1063,43 +1128,7 @@ export function createServer({
       path: '/channels/:channel_id/messages/:message_id/reactions/:emoji/@me',
       async handler({ params }): Promise<Response> {
         const emoji = decodeURIComponent(params.emoji)
-        const channel = await prisma.channel.findUnique({
-          where: { id: params.channel_id },
-        })
-        if (!channel) {
-          throw new Response(
-            JSON.stringify({
-              code: 10003,
-              message: 'Unknown Channel',
-              errors: {},
-            }),
-            { status: 404, headers: { 'Content-Type': 'application/json' } },
-          )
-        }
-        const message = await findMessageIn({ channelId: channel.id, messageId: params.message_id })
-        if (!message) throw unknownMessage()
-        await prisma.reaction.upsert({
-          where: {
-            messageId_userId_emoji: {
-              messageId: params.message_id,
-              userId: botUserId,
-              emoji,
-            },
-          },
-          create: {
-            messageId: params.message_id,
-            userId: botUserId,
-            emoji,
-          },
-          update: {},
-        })
-        gateway.broadcast(GatewayDispatchEvents.MessageReactionAdd, {
-          user_id: botUserId,
-          channel_id: params.channel_id,
-          message_id: params.message_id,
-          guild_id: channel.guildId ?? undefined,
-          emoji: { id: null, name: emoji },
-        })
+        await setReaction({ prisma, gateway, channelId: params.channel_id, messageId: params.message_id, userId: botUserId, emoji, on: true })
         return new Response(null, { status: 204 })
       },
     })
@@ -1108,24 +1137,7 @@ export function createServer({
       path: '/channels/:channel_id/messages/:message_id/reactions/:emoji/@me',
       async handler({ params }): Promise<Response> {
         const emoji = decodeURIComponent(params.emoji)
-        if (!(await findMessageIn({ channelId: params.channel_id, messageId: params.message_id }))) throw unknownMessage()
-        await prisma.reaction.deleteMany({
-          where: {
-            messageId: params.message_id,
-            userId: botUserId,
-            emoji,
-          },
-        })
-        const channel = await prisma.channel.findUnique({
-          where: { id: params.channel_id },
-        })
-        gateway.broadcast(GatewayDispatchEvents.MessageReactionRemove, {
-          user_id: botUserId,
-          channel_id: params.channel_id,
-          message_id: params.message_id,
-          guild_id: channel?.guildId ?? undefined,
-          emoji: { id: null, name: emoji },
-        })
+        await setReaction({ prisma, gateway, channelId: params.channel_id, messageId: params.message_id, userId: botUserId, emoji, on: false })
         return new Response(null, { status: 204 })
       },
     })
@@ -1833,7 +1845,7 @@ export function createServer({
       async handler({ params }): Promise<APIMessage> {
         const interaction = await interactionByToken({ applicationId: params.webhook_id, token: params.webhook_token })
         const message = await interactionMessage({ interaction, messageId: params.message_id })
-        const [apiMessage] = await withThreads(prisma, [await serializeMessage(message)])
+        const [apiMessage] = await readMessages({ prisma, messages: [await serializeMessage(message)], botUserId })
         return apiMessage!
       },
     })

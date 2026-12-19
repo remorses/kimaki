@@ -1,7 +1,6 @@
-// The queue in a coordinator channel: the channel itself is the conversation, so
-// acks and "Queued message sent" replies land in the channel. Every queued
-// prompt that got an ack is marked when it starts, also when the coordinator
-// answers IDLE; its answer is then not a second reply to the same message.
+// The queue in a coordinator channel: the channel itself is the conversation.
+// A queued prompt gets ⏳ while it waits and a "Queued message sent" reply when it
+// starts, also when the coordinator answers IDLE; its answer is then not a second reply.
 
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -100,7 +99,7 @@ test('. queue in a busy coordinator: each queued message gets a reply when it st
   await startSlowTurn('First a long one')
   const user = twin.discord.channel(twin.channelId).user(TEST_USER_ID)
   const silent = await user.sendMessage({ content: 'Start a worker queued-idle. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'position 1' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ messageId: silent.id, emoji: '⏳' })
   const answered = await user.sendMessage({ content: 'Then answer queued-two. queue' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'queued two ok' })
   // The IDLE turn posts no footer: slow-done and queued two get one each.
@@ -109,14 +108,8 @@ test('. queue in a busy coordinator: each queued message gets a reply when it st
     "--- from: user (tommy)
     First a long one slow-marker
     Start a worker queued-idle. queue
-    --- from: assistant (TestBot)
-    [reply to tommy: Start a worker queued-idle. queue]
-    -# Queued
-    --- from: user (tommy)
     Then answer queued-two. queue
     --- from: assistant (TestBot)
-    [reply to tommy: Then answer queued-two. queue]
-    -# Queued
     [reply to tommy: First a long one slow-marker]
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
@@ -137,9 +130,9 @@ test('/queue and /clear-queue in a coordinator', async () => {
   await startSlowTurn('Slash queue here')
   const user = twin.discord.channel(twin.channelId).user(TEST_USER_ID)
   await user.runSlashCommand({ name: 'queue', options: [{ name: 'message', type: 3, value: 'Slash queued-one' }] })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'position 1' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ text: 'Slash queued-one', emoji: '⏳' })
   await user.runSlashCommand({ name: 'queue', options: [{ name: 'message', type: 3, value: 'Slash queued-two' }] })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'position 2' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ text: 'Slash queued-two', emoji: '⏳' })
   await user.runSlashCommand({ name: 'clear-queue', options: [{ name: 'position', type: 4, value: 1 }] })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'queued two ok' })
   await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 2 })
@@ -148,11 +141,8 @@ test('/queue and /clear-queue in a coordinator', async () => {
     Slash queue here slow-marker
     --- from: assistant (TestBot)
     -# » **tommy:** Slash queued-one
-    [reply to TestBot: -# » **tommy:** Slash queued-one]
-    -# Removed from queue
+    [reactions: 🗑️]
     -# » **tommy:** Slash queued-two
-    [reply to TestBot: -# » **tommy:** Slash queued-two]
-    -# Queued
     -# Cleared 1 queued message
     -# » Slash queued-one
     [reply to tommy: Slash queue here slow-marker]
@@ -170,17 +160,15 @@ test('deleting a queued coordinator message removes it from the queue', async ()
   await startSlowTurn('Delete in coordinator')
   const user = twin.discord.channel(twin.channelId).user(TEST_USER_ID)
   const queued = await user.sendMessage({ content: 'Never mind queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'position 1' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ emoji: '⏳' })
   await user.deleteMessage({ messageId: queued.id })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'Removed from queue' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ emoji: '🗑️' })
   await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 1 })
   await waitForIdle()
   expect(await channelTextFrom('Delete in coordinator')).toMatchInlineSnapshot(`
     "--- from: user (tommy)
     Delete in coordinator slow-marker
     --- from: assistant (TestBot)
-    [reply to unknown message]
-    -# Removed from queue
     [reply to tommy: Delete in coordinator slow-marker]
     slow-done
     -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
@@ -193,7 +181,7 @@ test('kimaki send . queue and a TUI prompt queued on the coordinator show their 
   await exec(process.execPath, ['--import', 'tsx', path.resolve('src/cli.ts'), 'send', '--session', rootSession(), '--prompt', 'From the CLI queued-one. queue', '--data-dir', dataDir], {
     env: { ...process.env, KIMAKI_LOCK_PORT: String(bot.lock.port) },
   })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'position 1' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ emoji: '⏳' })
   await (await server.client()).session.prompt({ sessionID: rootSession(), text: 'From the TUI queued-two', delivery: 'queue' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'queued two ok' })
   await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 3 })
@@ -222,7 +210,7 @@ test('a plain message in a busy coordinator runs first, then the queued one gets
   await startSlowTurn('Steer the coordinator')
   const user = twin.discord.channel(twin.channelId).user(TEST_USER_ID)
   await user.sendMessage({ content: 'Afterwards queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'position 1' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ emoji: '⏳' })
   await user.sendMessage({ content: 'Right now steer-marker' })
   await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'queued one ok' })
   await waitForFooter({ discord: twin.discord, threadId: twin.channelId, count: before + 2 })
@@ -230,10 +218,6 @@ test('a plain message in a busy coordinator runs first, then the queued one gets
     "--- from: user (tommy)
     Steer the coordinator slow-marker
     Afterwards queued-one. queue
-    --- from: assistant (TestBot)
-    [reply to tommy: Afterwards queued-one. queue]
-    -# Queued
-    --- from: user (tommy)
     Right now steer-marker
     --- from: assistant (TestBot)
     [reply to tommy: Right now steer-marker]
@@ -250,17 +234,16 @@ test('/abort in a coordinator stops the run and clears the queue', async () => {
   await startSlowTurn('Abort the coordinator')
   const user = twin.discord.channel(twin.channelId).user(TEST_USER_ID)
   await user.sendMessage({ content: 'Never runs queued-one. queue' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'position 1' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ emoji: '⏳' })
   await user.runSlashCommand({ name: 'abort' })
-  await waitForBotMessageContaining({ discord: twin.discord, threadId: twin.channelId, text: 'Removed from queue' })
+  await twin.discord.channel(twin.channelId).waitForBotReaction({ emoji: '🗑️' })
   await waitForIdle()
   expect(await channelTextFrom('Abort the coordinator')).toMatchInlineSnapshot(`
     "--- from: user (tommy)
     Abort the coordinator slow-marker
     Never runs queued-one. queue
+    [reactions: 🗑️]
     --- from: assistant (TestBot)
-    [reply to tommy: Never runs queued-one. queue]
-    -# Removed from queue
     -# Request **aborted**, cleared 1 queued message
     -# » Never runs queued-one"
   `)

@@ -674,9 +674,9 @@ Principles:
 | `session.execution.succeeded` | stop typing, footer |
 | `session.execution.failed` | stop typing, `✗ error message` (max 400 chars), no footer |
 | `session.execution.interrupted` | stop typing, no footer, no error |
-| `session.inbox.enqueued` (queue) | reply `Queued (position N)` on the source message, no button |
-| `session.inbox.delivered` | queued item: reply `Queued message sent` to the user message (or to the ack without one), no second copy of the text; the ack says `Queued` |
-| `session.inbox.cancelled` | remove queued ack |
+| `session.inbox.enqueued` (queue) | bot reaction ⏳ on the source message; without one (CLI, TUI, routines) the prompt echo is posted and gets it |
+| `session.inbox.delivered` | queued item: ⏳ goes, reply `Queued message sent` to the source message (or to the echo without one), no second copy of the text |
+| `session.inbox.cancelled` | queued item: ⏳ becomes 🗑️ |
 | `form.created` (question) | stop typing, dropdowns after preceding text is rendered |
 | `form.replied` / `.cancelled` | disable dropdowns |
 | `permission.asked` | stop typing, Accept / Accept Always / Deny |
@@ -1072,7 +1072,7 @@ edits/deletes of the Discord message update the row.
 | show position | derive `pendingQueue(view)` from `inbox.enqueued − delivered − cancelled` |
 | delete the source Discord message | `session.inbox.cancel({ sessionID, inboxID: msg_discord_<messageId> })`; the ack has no button |
 | `/clear-queue [position]` | cancel one or all pending inbox IDs |
-| edit queued Discord message | see 9.2.2 |
+| edit queued Discord message | new text queued at the end, old item cancelled, no reaction change (9.2.2) |
 | delete queued Discord message | `inbox.cancel({ inboxID: msg_discord_<messageId> })` |
 | "now running" echo | on `inbox.delivered` for a queued item: `» Tommy: preview` |
 | promote to now | `session.inbox.update({ inboxID, delivery: 'steer' })` (2.0.2: `inbox.steer`) |
@@ -1106,8 +1106,11 @@ Edit options:
 | A. cancel + re-enqueue with the new text | works now | the item moves to the **end** of the queue; the new prompt needs a new ID (`msg_discord_<id>_e<n>`) because IDs are unique |
 | B. upstream: `inbox.update({ inboxID, prompt })` for undelivered items | keeps the position | OpenCode PR; small (the item is not delivered yet, so only the stored payload changes) |
 
-Recommendation: **A now, B upstream**. Also propose `delivery` on `session.shell` in the same
-PR (9.2.1), so queued `!cmd` can come back.
+Decision (2026-12-19, `plans/decisions/queue.md`): **A**, silent. Kimaki queues the new text
+first, then cancels the old item; the queue slice sees two items of one message and keeps the
+⏳ without a 🗑️. Edits that cannot apply (running or done prompts, `!cmd`, the first thread
+message) get a 🔒 reaction. Also propose
+`delivery` on `session.shell` (9.2.1), so queued `!cmd` can come back.
 
 Check: custom message IDs must not break message ordering. V2 creates IDs with an
 `ascending()` time prefix; if any listing sorts by ID, `msg_discord_…` would sort after

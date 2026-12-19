@@ -418,33 +418,33 @@ test('compaction posts the new context size from the next root step', () => {
 
 test('prompts from other clients echo, except the expanded prompt of a command Kimaki ran', () => {
   const events = loadFixture('queue-plain.events.jsonl')
-  // Queued ones show in their ack (`[show queue:...]`), a reply to it marks the run.
+  // Queued ones show in their echo (`[show queue:...]`) with ⏳; a reply to it marks the run.
   const echoes = (before: ThreadEvent[]) =>
-    effectLines(replay({ events: [...before, ...events] }).effects).filter((line) => line.includes('» ') || line.startsWith('[reply to'))
+    effectLines(replay({ events: [...before, ...events] }).effects).filter((line) => line.includes('» ') || line.startsWith('[react') || line.startsWith('[reply to'))
   const command = { type: 'kimaki.command' as const, text: '/review auth', username: 'tommy', messageId: null, echo: null }
   expect(echoes([])).toMatchInlineSnapshot(`
     [
       "-# » **user:** Run \`sleep 6 && echo slow-done\` with bash, then say done.",
-      "[show queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# » **user:** QUEUED-1: reply with the word apple.
-    -# Queued at position 1. Remove it with /clear-queue position:1",
-      "[show queue:msg_0f20347e500196F4o0voD7LGMV] -# » **user:** QUEUED-2: reply with the word cherry.
-    -# Queued at position 2. Remove it with /clear-queue position:2",
-      "[edit queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# » **user:** QUEUED-1: reply with the word apple.",
+      "[show queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# » **user:** QUEUED-1: reply with the word apple.",
+      "[react queue:msg_0f20347e1001nsJ7W4hOvhBpQb] +⏳",
+      "[show queue:msg_0f20347e500196F4o0voD7LGMV] -# » **user:** QUEUED-2: reply with the word cherry.",
+      "[react queue:msg_0f20347e500196F4o0voD7LGMV] +⏳",
+      "[react queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -⏳",
       "[reply to queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# Queued message sent",
-      "[edit queue:msg_0f20347e500196F4o0voD7LGMV] -# » **user:** QUEUED-2: reply with the word cherry.",
+      "[react queue:msg_0f20347e500196F4o0voD7LGMV] -⏳",
       "[reply to queue:msg_0f20347e500196F4o0voD7LGMV] -# Queued message sent",
     ]
   `)
   // The first prompt is the command's template: hidden. The queued ones still show.
   expect(echoes([command])).toMatchInlineSnapshot(`
     [
-      "[show queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# » **user:** QUEUED-1: reply with the word apple.
-    -# Queued at position 1. Remove it with /clear-queue position:1",
-      "[show queue:msg_0f20347e500196F4o0voD7LGMV] -# » **user:** QUEUED-2: reply with the word cherry.
-    -# Queued at position 2. Remove it with /clear-queue position:2",
-      "[edit queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# » **user:** QUEUED-1: reply with the word apple.",
+      "[show queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# » **user:** QUEUED-1: reply with the word apple.",
+      "[react queue:msg_0f20347e1001nsJ7W4hOvhBpQb] +⏳",
+      "[show queue:msg_0f20347e500196F4o0voD7LGMV] -# » **user:** QUEUED-2: reply with the word cherry.",
+      "[react queue:msg_0f20347e500196F4o0voD7LGMV] +⏳",
+      "[react queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -⏳",
       "[reply to queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# Queued message sent",
-      "[edit queue:msg_0f20347e500196F4o0voD7LGMV] -# » **user:** QUEUED-2: reply with the word cherry.",
+      "[react queue:msg_0f20347e500196F4o0voD7LGMV] -⏳",
       "[reply to queue:msg_0f20347e500196F4o0voD7LGMV] -# Queued message sent",
     ]
   `)
@@ -471,15 +471,15 @@ test('coordinator: a prompt reply goes to its Discord message, a queued one gets
       "[typing on]",
       "-# *using openai/gpt-6-luna low ⋅ build*",
       "-# ┣ shell _sleep 6 && echo slow-done_",
-      "[show queue:msg_0f20347e1001nsJ7W4hOvhBpQb reply to 102] -# Queued at position 1. Delete the original message to remove it, or use /clear-queue position:1",
-      "[show queue:msg_0f20347e500196F4o0voD7LGMV reply to 103] -# Queued at position 2. Delete the original message to remove it, or use /clear-queue position:2",
+      "[react 102] +⏳",
+      "[react 103] +⏳",
       "[reply to 101] Done.",
       "[silent] -# *main ⋅ 10s ⋅ 6% ⋅ gpt-6-luna#low*",
-      "[edit queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# Queued",
+      "[react 102] -⏳",
       "[reply to 102] -# Queued message sent",
       "apple",
       "[silent] -# *main ⋅ 2s ⋅ 6% ⋅ gpt-6-luna#low*",
-      "[edit queue:msg_0f20347e500196F4o0voD7LGMV] -# Queued",
+      "[react 103] -⏳",
       "[reply to 103] -# Queued message sent",
       "cherry",
       "[typing off]",
@@ -488,10 +488,10 @@ test('coordinator: a prompt reply goes to its Discord message, a queued one gets
   `)
   // A coordinator that starts a worker answers IDLE: the queued prompt still shows that it started.
   const idle = withDiscord('channel').map((event) => (event.type === 'session.text.ended' && event.data.text.trim() === 'apple' ? { ...event, data: { ...event.data, text: 'IDLE' } } : event))
-  expect(effectLines(replay({ events: idle }).effects).filter((line) => line.includes('queue:msg_0f20347e1001') || line.startsWith('[reply to 102]'))).toMatchInlineSnapshot(`
+  expect(effectLines(replay({ events: idle }).effects).filter((line) => line.startsWith('[react 102]') || line.startsWith('[reply to 102]'))).toMatchInlineSnapshot(`
     [
-      "[show queue:msg_0f20347e1001nsJ7W4hOvhBpQb reply to 102] -# Queued at position 1. Delete the original message to remove it, or use /clear-queue position:1",
-      "[edit queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# Queued",
+      "[react 102] +⏳",
+      "[react 102] -⏳",
       "[reply to 102] -# Queued message sent",
     ]
   `)
@@ -582,11 +582,11 @@ test('snapshot marks an item promoted while disconnected as started, without an 
   const hydrated = reduce({ view, event: snapshot, prefs: DEFAULT_PREFS })
   expect(effectLines(hydrated.effects)).toMatchInlineSnapshot(`
     [
-      "[edit queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# » **user:** QUEUED-1: reply with the word apple.",
+      "[react queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -⏳",
       "[reply to queue:msg_0f20347e1001nsJ7W4hOvhBpQb] -# Queued message sent",
     ]
   `)
-  expect(hydrated.effects.map((effect) => effect.type)).toEqual(['edit'])
+  expect(hydrated.effects.map((effect) => effect.type)).toEqual(['react'])
   expect(hydrated.view.inbox[0]?.delivery).toBe('steer')
   expect(reduce({ view: hydrated.view, event: snapshot, prefs: DEFAULT_PREFS }).effects).toEqual([])
 })
