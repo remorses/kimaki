@@ -13,7 +13,7 @@
 // oversized nodes are split: code by lines (each piece a valid fence), lists
 // by items, paragraphs by lines, sentences, then words.
 
-import type { Code, List, ListItem, Root, RootContent, Table } from 'mdast'
+import type { Code, List, ListItem, Nodes, Root, RootContent, Table } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
@@ -123,6 +123,47 @@ function findCalloutClose(lines: string[], from: number): number {
 
 function parse(text: string): Root {
   return fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
+}
+
+type FileLink = { start: number; end: number; label: string; url: string }
+
+// Use source offsets, not node text, to retain formatting inside labels.
+export function* fileLinks(source: string): Generator<FileLink> {
+  const root = parse(source)
+  const definitions = new Map<string, string>()
+  for (const node of root.children) {
+    if (node.type === 'definition' && /^file:/i.test(node.url)) definitions.set(node.identifier, node.url)
+  }
+  function* visit(node: Nodes): Generator<FileLink> {
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined) return
+    if (node.type === 'definition' && definitions.has(node.identifier)) {
+      yield { start, end, label: '', url: '' }
+      return
+    }
+    if (node.type === 'link' || node.type === 'image' || node.type === 'linkReference' || node.type === 'imageReference') {
+      const url = node.type === 'link' || node.type === 'image' ? node.url : definitions.get(node.identifier)
+      if (!url || !/^file:/i.test(url)) return
+      const raw = source.slice(start, end)
+      const label = raw.startsWith('<') ? '' : raw.slice(raw.indexOf('[') + 1).split(/\]\(|\]\[|\]$/, 1)[0] ?? ''
+      yield { start, end, label, url }
+      return
+    }
+    if (node.type === 'text') {
+      // CommonMark leaves bare URLs and unfinished destinations in text nodes.
+      const pattern = /\[([^\[\]\n]*)\]\(\s*<?(file:\/[^\n)]*)\)?|\b(file:\/[^\s<>`]*[^\s<>`.,;:!?)])/gi
+      for (const match of source.slice(start, end).matchAll(pattern)) {
+        const at = start + match.index
+        yield { start: at, end: at + match[0].length, label: match[1] ?? '', url: match[2] ?? match[3] ?? '' }
+      }
+      return
+    }
+    if ('children' in node) {
+      for (const child of node.children) yield* visit(child)
+    }
+  }
+  yield* visit(root)
 }
 
 function slice(source: string, node: { position?: { start: { offset?: number }; end: { offset?: number } } }) {
@@ -291,8 +332,12 @@ function markdownSegments(text: string, limit: number): Array<TextSegment | Tabl
   return segments
 }
 
-export function renderMarkdown(text: string, { limit = DISCORD_TEXT_LIMIT }: { limit?: number } = {}): Segment[] {
-  return splitCallouts(text).flatMap((piece): Segment[] => {
+export function renderMarkdown(text: string, options: { limit?: number } = {}): Segment[] {
+  return renderPieces(splitCallouts(text), options)
+}
+
+export function renderPieces(pieces: Piece[], { limit = DISCORD_TEXT_LIMIT }: { limit?: number }): Segment[] {
+  return pieces.flatMap((piece): Segment[] => {
     if (piece.kind === 'callout') {
       return [{ kind: 'callout', accent: piece.accent, segments: markdownSegments(piece.text, limit) }]
     }

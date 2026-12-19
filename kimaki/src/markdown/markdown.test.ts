@@ -1,9 +1,16 @@
 // Snapshot tests of the markdown pipeline on realistic model outputs.
 
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import dedent from 'string-dedent'
 import { expect, test } from 'vitest'
 
-import { markdownPayloads } from './components.ts'
+import { markdownPayloads, segmentPayloads } from './components.ts'
+import { renderModelMarkdown } from './file-links.ts'
 import { renderMarkdown } from './render-markdown.ts'
 
 test('GFM table with links and inline code becomes a table segment and components', () => {
@@ -422,4 +429,82 @@ test('blank blockquote lines are removed so Discord keeps one quote', () => {
         "["**1. To a@b.com**","","> Hi Mohammad,","> Your subscription is cancelled.","> Tommy","","Done.","","> one"]",
       ]
     `)
+})
+
+test('model file links use each checkout before Discord packs messages', async ({ onTestFinished }) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kimaki-links-'))
+  onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
+  const git = (cwd: string, ...args: string[]) => promisify(execFile)('git', args, { cwd, timeout: 5_000 })
+  const nested = path.join(root, 'std')
+  fs.mkdirSync(nested)
+  for (const [cwd, remote] of [
+    [root, 'git@github.com:org/stone.git'],
+    [nested, 'https://github.com/org/law.git'],
+  ] as const) {
+    await git(cwd, 'init', '-q', '-b', 'feature/docs')
+    await git(cwd, 'remote', 'add', 'origin', remote)
+  }
+  const file = (name: string) => {
+    const target = path.join(root, name)
+    fs.writeFileSync(target, '')
+    return pathToFileURL(target).href
+  }
+  const agents = file('AGENTS.md')
+  const readme = file('std/a #1(é).md')
+  const literal = '[example](file:///example)'
+  const text = [
+    `- **Added [\`AGENTS.md\`](${agents}#L82-L89)** and [docs](https://example.org)`,
+    `- [missing](${agents}.missing) [bad](file://host/a) [invalid](file:///%FF)`,
+    `- \`${literal}\``,
+    '',
+    '<callout accent="#fff">',
+    '| File |',
+    '| --- |',
+    `| [README](${readme}#L2) |`,
+    '</callout>',
+    '```md',
+    literal,
+    '```',
+  ].join('\n')
+  expect(segmentPayloads(await renderModelMarkdown(text))).toMatchInlineSnapshot(`
+    [
+      {
+        "content": "- **Added [\`AGENTS.md\`](https://github.com/org/stone/blob/feature/docs/AGENTS.md#L82-L89)** and [docs](https://example.org)
+    - missing bad invalid
+    - \`[example](file:///example)\`",
+      },
+      {
+        "components": [
+          {
+            "accent_color": 16777215,
+            "components": [
+              {
+                "content": "**File** [README](https://github.com/org/law/blob/feature/docs/a%20%231%28%C3%A9%29.md#L2)",
+                "type": 10,
+              },
+            ],
+            "type": 17,
+          },
+        ],
+        "flags": 32768,
+      },
+      {
+        "content": "\`\`\`md
+    [example](file:///example)
+    \`\`\`",
+      },
+    ]
+  `)
+  await git(nested, 'remote', 'set-url', 'origin', 'ssh://git@github.com/org/other.git')
+  await git(nested, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+  expect(await renderModelMarkdown(`[a](${readme})`)).toEqual([
+    { kind: 'text', markdown: '[a](https://github.com/org/other/blob/main/a%20%231%28%C3%A9%29.md)' },
+  ])
+  await git(nested, 'remote', 'set-url', 'origin', 'https://example.org/org/other.git')
+  expect(await renderModelMarkdown('[notes](file:///missing[1].md) and <file:///missing.md> or file:///missing.md')).toEqual([
+    { kind: 'text', markdown: 'notes and missing.md or missing.md' },
+  ])
+  expect(await renderModelMarkdown(`[README](${readme}) and [unfinished](file:///private/path`)).toEqual([
+    { kind: 'text', markdown: 'README and unfinished' },
+  ])
 })

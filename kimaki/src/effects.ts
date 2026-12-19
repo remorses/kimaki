@@ -35,7 +35,8 @@ import { DISCORD_MEDIA_URL, embedFlags, formatFooter, SILENT_MESSAGE_FLAGS, type
 import { createLogger } from './logger.ts'
 import { echoPayloads } from './queue.ts'
 import { markdownPayloads, segmentPayloads, type DiscordPayload } from './markdown/components.ts'
-import { DISCORD_TEXT_LIMIT, renderMarkdown } from './markdown/render-markdown.ts'
+import { renderModelMarkdown } from './markdown/file-links.ts'
+import { DISCORD_TEXT_LIMIT } from './markdown/render-markdown.ts'
 import { DiscordError } from './errors.ts'
 import type { Effect, UploadFile } from './thread-reducer.ts'
 
@@ -122,8 +123,8 @@ function livePayload({ payload, v2 }: { payload: DiscordPayload; v2: boolean }):
   return { flags: MessageFlags.IsComponentsV2, components: [{ type: ComponentType.TextDisplay, content: payload.content }] }
 }
 
-function markdownMessages({ text, blankLineBefore }: { text: string; blankLineBefore: boolean }): DiscordPayload[] {
-  const segments = renderMarkdown(text, { limit: DISCORD_TEXT_LIMIT - 1 })
+async function markdownMessages({ text, blankLineBefore }: { text: string; blankLineBefore: boolean }): Promise<DiscordPayload[]> {
+  const segments = await renderModelMarkdown(text, { limit: DISCORD_TEXT_LIMIT - 1 })
   const [first, ...rest] = segments
   if (!blankLineBefore || first?.kind !== 'text') return segmentPayloads(segments)
   return segmentPayloads([{ kind: 'text', markdown: `\n${first.markdown}` }, ...rest])
@@ -439,7 +440,7 @@ export function createEffectsRunner({
       await refreshTyping(threadId)
       return
     }
-    for (const [index, payload] of markdownMessages(effect).entries()) {
+    for (const [index, payload] of (await markdownMessages(effect)).entries()) {
       const replyTo = index === 0 ? effect.replyTo : null
       await post({ threadId, options: { ...payload, ...(replyTo && { reply: { messageReference: replyTo, failIfNotExists: false } }) }, notify: false })
     }
