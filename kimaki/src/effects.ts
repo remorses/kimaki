@@ -113,12 +113,11 @@ type ThreadWorker = {
   lives: Map<string, readonly LiveMessage[]>
 }
 
-type LivePayload = { content: string } | { flags: MessageFlags.IsComponentsV2; components: APIMessageTopLevelComponent[] }
 // `shown`: the payload it holds, to skip edits that change nothing.
 type LiveMessage = { id: string; v2: boolean; shown: string }
 
 // Discord can turn a message into Components V2 on edit, never back: plain text goes in a Text Display.
-function livePayload({ payload, v2 }: { payload: DiscordPayload; v2: boolean }): LivePayload {
+function livePayload({ payload, v2 }: { payload: DiscordPayload; v2: boolean }): DiscordPayload {
   if ('components' in payload || !v2) return payload
   return { flags: MessageFlags.IsComponentsV2, components: [{ type: ComponentType.TextDisplay, content: payload.content }] }
 }
@@ -319,7 +318,7 @@ export function createEffectsRunner({
   }
 
   // false when Discord refused it: the message keeps its old content, so a later state retries.
-  async function editLive({ channel, messageId, payload }: { channel: SendableChannels; messageId: string; payload: LivePayload }): Promise<boolean> {
+  async function editLive({ channel, messageId, payload }: { channel: SendableChannels; messageId: string; payload: DiscordPayload }): Promise<boolean> {
     // Discord parses mentions again on edit: keep the same rules as post().
     const allowedMentions = { parse: ['users' as const], repliedUser: false }
     const options: MessageEditOptions =

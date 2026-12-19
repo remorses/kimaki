@@ -32,6 +32,8 @@ const LONG_CODE = Array.from({ length: 80 }, (_, index) => `const value${index} 
 const MARKDOWN_ANSWER = [
   '## Results',
   '',
+  '---',
+  '',
   'Two files changed. Details below.',
   '',
   '| File | Change |',
@@ -206,6 +208,7 @@ test('Code Mode execute shows the code error, not the inner calls the script cau
 test('table and callout render as components, long code splits into valid messages', async () => {
   const thread = await runTurn({ channelId: twin.channelId, content: 'Summarize markdown-marker' })
   const messages = await twin.discord.thread(thread.id).getMessages()
+  expect(messages[2]?.components?.map((component) => component.type)).toEqual([10, 14, 10])
   expect(
     messages.map((message) => ({
       components: (message.components ?? []).length > 0,
@@ -225,9 +228,9 @@ test('table and callout render as components, long code splits into valid messag
         "length": 58,
       },
       {
-        "components": false,
+        "components": true,
         "fences": 0,
-        "length": 45,
+        "length": 0,
       },
       {
         "components": true,
@@ -262,7 +265,7 @@ test('table and callout render as components, long code splits into valid messag
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     ## Results
-
+    ---
     Two files changed. Details below.
     **File** \`src/a.ts\`
     **Change** added [docs](https://kimaki.dev) link

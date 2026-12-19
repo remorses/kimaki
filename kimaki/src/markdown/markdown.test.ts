@@ -6,12 +6,33 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { ComponentType, MessageFlags } from 'discord.js'
 import dedent from 'string-dedent'
 import { expect, test } from 'vitest'
 
 import { markdownPayloads, segmentPayloads } from './components.ts'
 import { renderModelMarkdown } from './file-links.ts'
 import { renderMarkdown } from './render-markdown.ts'
+
+test('only Markdown thematic breaks become full-width dividers', () => {
+  const literal = 'Title\n---\n\n`---`\n\n```md\n---\n```'
+  expect(markdownPayloads(literal)).toEqual([{ content: literal }])
+  expect(markdownPayloads('First\n\n---\nSecond\n* * *\nThird\n___')).toEqual([
+    {
+      flags: MessageFlags.IsComponentsV2,
+      components: [
+        { type: ComponentType.TextDisplay, content: 'First' },
+        { type: ComponentType.Separator },
+        { type: ComponentType.TextDisplay, content: 'Second' },
+        { type: ComponentType.Separator },
+        { type: ComponentType.TextDisplay, content: 'Third' },
+        { type: ComponentType.Separator },
+      ],
+    },
+  ])
+  const pages = markdownPayloads('a\n***\n'.repeat(21))
+  expect(pages).toMatchObject([{ components: { length: 40 } }, { components: { length: 2 } }])
+})
 
 test('GFM table with links and inline code becomes a table segment and components', () => {
   const text = dedent`
@@ -406,7 +427,9 @@ test('edge cases: 2500-char code line, fence info line inside a fence, oversized
     markdownPayloads(bigRow).flatMap((payload) =>
       'components' in payload
         ? payload.components.flatMap((container) =>
-            container.components.map((child) => ('content' in child ? child.content.length : child.type)),
+            container.type === ComponentType.Container
+              ? container.components.map((child) => (child.type === ComponentType.TextDisplay ? child.content.length : child.type))
+              : [],
           )
         : [],
     ),

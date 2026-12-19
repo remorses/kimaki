@@ -3,6 +3,7 @@
 //   text ──splitCallouts (line level, fence aware)──▶ markdown | callout pieces
 //        ──fromMarkdown(gfm)──▶ mdast
 //        ├─ table                ──▶ table segment (Components V2 later)
+//        ├─ thematicBreak        ──▶ separator
 //        ├─ heading depth > 3    ──▶ clamped to ###
 //        ├─ list with code items ──▶ code lifted after its item
 //        ├─ blockquote           ──▶ blank ">" lines removed
@@ -22,8 +23,9 @@ export const DISCORD_TEXT_LIMIT = 2000
 
 export type TextSegment = { kind: 'text'; markdown: string }
 export type TableSegment = { kind: 'table'; header: string[]; rows: string[][] }
-export type CalloutSegment = { kind: 'callout'; accent: number; segments: Array<TextSegment | TableSegment> }
-export type Segment = TextSegment | TableSegment | CalloutSegment
+export type Block = TextSegment | TableSegment | { kind: 'separator' }
+export type CalloutSegment = { kind: 'callout'; accent: number; segments: Block[] }
+export type Segment = Block | CalloutSegment
 
 type Piece = { kind: 'markdown'; text: string } | { kind: 'callout'; accent: number; text: string }
 
@@ -297,9 +299,9 @@ function tableSegment(source: string, table: Table): TableSegment {
   return { kind: 'table', header: cells(head), rows: body.map((row) => cells(row)) }
 }
 
-function markdownSegments(text: string, limit: number): Array<TextSegment | TableSegment> {
+function markdownSegments(text: string, limit: number): Block[] {
   const root = parse(text)
-  const segments: Array<TextSegment | TableSegment> = []
+  const segments: Block[] = []
   const chunk: { text: string } = { text: '' }
   const flush = () => {
     if (chunk.text.trim()) segments.push({ kind: 'text', markdown: chunk.text })
@@ -312,9 +314,9 @@ function markdownSegments(text: string, limit: number): Array<TextSegment | Tabl
     const between = previous.end === null ? '' : text.slice(previous.end, start)
     const gap = between.includes('\n') && !between.trim() ? between : '\n\n'
     previous.end = node.position?.end.offset ?? start
-    if (node.type === 'table') {
+    if (node.type === 'table' || node.type === 'thematicBreak') {
       flush()
-      segments.push(tableSegment(text, node))
+      segments.push(node.type === 'table' ? tableSegment(text, node) : { kind: 'separator' })
       continue
     }
     nodePieces(text, node, limit).forEach((piece, index) => {

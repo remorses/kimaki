@@ -30,7 +30,7 @@ const LONG_ANSWER = Array.from({ length: 40 }, (_, index) => `Line ${index + 1} 
 
 const matchers: DeterministicMatcher[] = [
   slowTextMatcher({ marker: 'slow-marker', text: 'slow-done', delayMs: 2_000 }),
-  slowTextMatcher({ marker: 'placeholder-marker', text: 'late side answer', delayMs: 1_000 }),
+  slowTextMatcher({ marker: 'placeholder-marker', text: 'late side answer\n\n---\nDetails', delayMs: 1_000 }),
   { id: 'long', priority: 50, when: { latestUserTextIncludes: 'long-marker' }, then: { parts: textParts(LONG_ANSWER) } },
   { id: 'side', priority: 50, when: { latestUserTextIncludes: 'side-marker' }, then: { parts: textParts('side answer') } },
   { id: 'follow', priority: 50, when: { latestUserTextIncludes: 'follow-marker' }, then: { parts: textParts('follow answer') } },
@@ -278,7 +278,8 @@ test('a btw posts a placeholder reply at once, edits it into the answer, and con
     label: 'placeholder edited into the answer',
     check: async () => (await discord.thread(source.id).getMessages()).find((message) => message.id === placeholder.id && message.edited_timestamp),
   })
-  expect(edited.content).toBe('late side answer')
+  expect(edited.components?.map((component) => component.type)).toEqual([10, 14, 10])
+  expect(edited.content).toBe('')
   expect(await discord.thread(source.id).text({ showReplies: true })).toMatchInlineSnapshot(`
     "--- from: user (tommy)
     Live answers
@@ -290,7 +291,9 @@ test('a btw posts a placeholder reply at once, edits it into the answer, and con
     Slow side question placeholder-marker. btw
     --- from: assistant (TestBot)
     [reply to tommy: Slow side question placeholder-marker. b]
-    late side answer"
+    late side answer
+    ---
+    Details"
   `)
 
   const question = await user.sendMessage({ content: 'Long side question long-marker. btw' })
