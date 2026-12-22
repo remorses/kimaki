@@ -89,6 +89,8 @@ const CSS = `
 @keyframes kd-play { from { width: 0 } to { width: 100% } }
 .kd-in { animation: kd-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both }
 .kd-pop { animation: kd-pop 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both }
+@keyframes kd-progress { from { transform: scaleX(var(--from)) } to { transform: scaleX(var(--to)) } }
+.kd-progress { animation: kd-progress linear forwards }
 @media (prefers-reduced-motion: no-preference) {
   .kd-zoom { animation: kd-zoom 6s ease-in-out infinite alternate }
   .kd-play { animation: kd-play 5s linear infinite }

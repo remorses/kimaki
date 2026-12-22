@@ -13,7 +13,7 @@
  */
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import {
   DiscordWindow,
   INLINE_TOKEN,
@@ -23,9 +23,9 @@ import {
   type SidebarThread,
 } from './discord-ui.tsx'
 
-type Scene = DiscordScene & { caption: string }
+type Scene = DiscordScene
 type Step = { wait: number; apply: (scene: Scene) => Scene }
-type Demo = { scene: Scene; steps: Step[] }
+type Demo = { caption: string; scene: Scene; steps: Step[] }
 
 const LOOP_HOLD_MS = 5000
 const TYPE_MS = 32
@@ -37,7 +37,14 @@ function useDemo(demo: Demo) {
   const ref = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
   const [reduced, setReduced] = useState(false)
-  const [frame, setFrame] = useState({ index: 0, scene: demo.scene })
+  const [seeking, setSeeking] = useState(false)
+  const [index, setIndex] = useState(0)
+  // Every frame of the script, so seeking is a lookup instead of a replay.
+  const scenes = useMemo(() => demo.steps.reduce<Scene[]>((list, step) => [...list, step.apply(list[list.length - 1])], [demo.scene]), [demo])
+  // Start time of each frame; the last entry is the total length.
+  const times = useMemo(() => demo.steps.reduce<number[]>((list, step) => [...list, list[list.length - 1] + step.wait], [0]), [demo])
+  const last = demo.steps.length
+  const playing = visible && !reduced && !seeking
 
   useEffect(() => {
     setReduced(window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -48,33 +55,84 @@ function useDemo(demo: Demo) {
     return () => observer.disconnect()
   }, [])
 
+  const wait = index < last ? demo.steps[index].wait : LOOP_HOLD_MS
   useEffect(() => {
-    if (!visible || reduced) return
-    const wait = frame.index < demo.steps.length ? demo.steps[frame.index].wait : LOOP_HOLD_MS
-    const id = window.setTimeout(
-      () => {
-        setFrame((current) => {
-          if (current.index >= demo.steps.length) return { index: 0, scene: demo.scene }
-          return { index: current.index + 1, scene: demo.steps[current.index].apply(current.scene) }
-        })
-      },
-      wait,
-    )
+    if (!playing) return
+    const id = window.setTimeout(() => setIndex((current) => (current >= last ? 0 : current + 1)), wait)
     return () => window.clearTimeout(id)
-  }, [visible, reduced, frame, demo])
+  }, [playing, index, last, wait])
 
-  const final = useMemo(() => (reduced ? demo.steps.reduce((scene, step) => step.apply(scene), demo.scene) : null), [reduced, demo])
-  const restart = () => setFrame({ index: 0, scene: demo.scene })
-  return { ref, scene: final ?? frame.scene, restart, animated: !final }
+  const total = times[last]
+  const seek = (fraction: number) => {
+    const time = Math.min(1, Math.max(0, fraction)) * total
+    setIndex(Math.max(0, times.filter((start) => start <= time).length - 1))
+  }
+  return {
+    ref,
+    index,
+    playing,
+    scene: scenes[reduced ? last : index],
+    animated: !reduced,
+    // The bar fills from this frame's start to the next frame's start during its wait.
+    progress: { from: times[index] / total, to: times[Math.min(index + 1, last)] / total, ms: wait },
+    seek,
+    setSeeking,
+    restart: () => setIndex(0),
+  }
 }
 
 function DiscordDemo({ demo, height, fontSize, label }: { demo: Demo; height: string; fontSize: string; label: string }) {
-  const { ref, scene, restart, animated } = useDemo(demo)
+  const { ref, index, playing, scene, animated, progress, seek, setSeeking, restart } = useDemo(demo)
+  const seekTo = (event: PointerEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    seek((event.clientX - box.left) / box.width)
+  }
+  const fillStyle = {
+    '--from': progress.from,
+    '--to': progress.to,
+    animationDuration: `${progress.ms}ms`,
+    animationPlayState: playing ? 'running' : 'paused',
+  }
   return (
     <figure ref={ref} className='not-prose @container w-full' aria-label={label}>
       <DiscordWindow scene={scene} height={height} fontSize={fontSize} />
-      <figcaption className='mt-3 flex items-center justify-between gap-3 text-[13px] leading-snug text-foreground/60'>
-        <span key={scene.caption} className='kd-in min-w-0'>{scene.caption}</span>
+      <figcaption className='mt-3 flex items-center gap-3 text-[13px] leading-snug text-foreground/60'>
+        <span className='min-w-0 shrink'>{demo.caption}</span>
+        <div
+          hidden={!animated}
+          role='slider'
+          tabIndex={0}
+          aria-label='Demo progress'
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress.from * 100)}
+          className='group relative flex h-5 min-w-16 flex-1 cursor-pointer touch-none items-center'
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setSeeking(true)
+            seekTo(event)
+          }}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) seekTo(event)
+          }}
+          onPointerUp={() => setSeeking(false)}
+          onPointerCancel={() => setSeeking(false)}
+          onKeyDown={(event) => {
+            const delta = event.key === 'ArrowRight' ? 0.05 : event.key === 'ArrowLeft' ? -0.05 : 0
+            if (!delta) return
+            event.preventDefault()
+            seek(progress.from + delta)
+          }}
+        >
+          <span className='relative h-[2px] w-full overflow-hidden rounded-full bg-foreground/10 transition-[height] group-hover:h-[4px]'>
+            {/* Remounts on every frame so the fill animation restarts from that frame's position. */}
+            <span
+              key={index}
+              className='kd-progress absolute inset-0 origin-left rounded-full bg-foreground/30'
+              style={fillStyle}
+            />
+          </span>
+        </div>
         <button
           type='button'
           hidden={!animated}
@@ -103,16 +161,15 @@ function ReplayIcon() {
 let nextId = 0
 const uid = () => `m${nextId++}`
 
-function script(scene: Partial<Scene> & Pick<Scene, 'channels' | 'active'>, ...parts: (Step | Step[])[]): Demo {
+function script({ caption, ...scene }: Partial<Scene> & Pick<Scene, 'channels' | 'active'> & { caption: string }, ...parts: (Step | Step[])[]): Demo {
   return {
-    scene: { sidebar: false, messages: {}, typing: [], draft: '', autocomplete: null, caption: '', ...scene },
+    caption,
+    scene: { sidebar: false, messages: {}, typing: [], draft: '', autocomplete: null, ...scene },
     steps: parts.flat(),
   }
 }
 
 const step = (wait: number, apply: (scene: Scene) => Scene = (scene) => scene): Step => ({ wait, apply })
-
-const caption = (text: string) => step(0, (scene) => ({ ...scene, caption: text }))
 
 const typing = (...names: string[]) => step(0, (scene) => ({ ...scene, typing: names }))
 
@@ -242,7 +299,7 @@ const TOMMY: DiscordUser = { name: 'Tommy', color: '#5865f2' }
 const SARA: DiscordUser = { name: 'Sara', color: '#eb459e' }
 const KIMAKI: DiscordUser = { name: 'Kimaki', color: '#5865f2', avatar: '/logo.jpeg', bot: true }
 
-const footer = (duration: string, context: string) => `-# *${duration} ⋅ ${context} ⋅ claude-opus-4-6*`
+const footer = (duration: string, tokens: string) => `-# *${duration} ⋅ ${tokens} tok ⋅ claude-opus-4-6*`
 
 // --- mock screenshots of pricing directions, drawn in HTML ---
 
@@ -309,6 +366,7 @@ const HERO = (() => {
   const report = uid()
   return script(
     {
+      caption: 'One message starts four agents in parallel and gets one report back',
       sidebar: true,
       active: 'web-app',
       channels: [
@@ -317,16 +375,14 @@ const HERO = (() => {
       ],
       messages: {
         'web-app': [
-          { id: uid(), author: KIMAKI, time: 'Today at 9:00 AM', text: 'Morning report: mobile signups are **down 18%** since the pricing redesign. Desktop is flat.\n' + footer('1m 40s', '3%') },
+          { id: uid(), author: KIMAKI, time: 'Today at 9:00 AM', text: 'Morning report: mobile signups are **down 18%** since the pricing redesign. Desktop is flat.\n' + footer('1m 40s', '30k') },
           { id: uid(), author: SARA, time: 'Today at 4:02 PM', text: 'the pricing page is a wall of text on phones' },
         ],
       },
     },
-    caption('One message in a project channel...'),
     step(900),
     send({ author: TOMMY, time: 'Today at 4:03 PM', text: 'try 3 pricing page directions for mobile so we can a/b test them. also fix the flaky checkout test' }),
     typing('Kimaki'),
-    caption('...and the coordinator starts a thread for each task'),
     // A dispatch turn answers IDLE: only its tool line shows, no text and no footer.
     stream({ author: KIMAKI, time: 'Today at 4:03 PM', text: '-# ┣ shell _Start 4 worker threads_' }, { wait: 900 }),
     // The coordinator adds you to each thread it starts: Discord pings you for it.
@@ -335,13 +391,10 @@ const HERO = (() => {
     addThread({ channel: 'web-app', thread: { id: 'h-c', name: 'pricing C', mentions: 1 } }),
     addThread({ channel: 'web-app', thread: { id: 'h-test', name: 'checkout test', mentions: 1 } }),
     typing(),
-    caption('You are added to every thread, so each one pings you'),
     step(2600),
-    caption('Four agents work in parallel'),
     typing('Sara'),
     post({ author: SARA, time: 'Today at 4:07 PM', text: 'done? which one is best' }, { wait: 1600 }),
     typing('Kimaki'),
-    caption('The coordinator knows the result of every thread'),
     stream(
       {
         id: report,
@@ -354,14 +407,12 @@ const HERO = (() => {
       },
       { wait: 1000 },
     ),
-    post({ author: KIMAKI, text: footer('9s', '21%') }, { wait: 300 }),
-    caption('Teammates join the same conversation'),
+    post({ author: KIMAKI, text: footer('9s', '210k') }, { wait: 300 }),
     react({ id: report, emoji: '🔥', wait: 900 }),
     react({ id: report, emoji: '🔥', wait: 600, me: true }),
-    caption('Buttons send your choice back to the agent'),
     press({ id: report, label: 'A/B test all 3', wait: 1300 }),
     typing('Kimaki'),
-    stream({ author: KIMAKI, time: 'Today at 4:09 PM', text: '-# ┣ shell _Add a 3-way split flag_\nLive behind `pricing-split`: each direction gets a third of mobile traffic. I will post the numbers on Monday.\n' + footer('48s', '23%') }, { wait: 900 }),
+    stream({ author: KIMAKI, time: 'Today at 4:09 PM', text: '-# ┣ shell _Add a 3-way split flag_\nLive behind `pricing-split`: each direction gets a third of mobile traffic. I will post the numbers on Monday.\n' + footer('48s', '230k') }, { wait: 900 }),
     typing(),
   )
 })()
@@ -370,14 +421,14 @@ const COORDINATOR = (() => {
   const pages = ['install', 'auth', 'webhooks', 'deploy', 'billing']
   return script(
     {
+      caption: 'The coordinator splits a task into threads that you can open and steer',
       sidebar: true,
       active: 'docs',
       channels: [{ id: 'docs', name: 'docs', threads: [] }],
       messages: {
-        docs: [{ id: uid(), author: KIMAKI, time: 'Today at 9:14 AM', text: 'Weekly check done: **5 docs pages** have code samples that no longer compile.\n' + footer('1m 02s', '4%') }],
+        docs: [{ id: uid(), author: KIMAKI, time: 'Today at 9:14 AM', text: 'Weekly check done: **5 docs pages** have code samples that no longer compile.\n' + footer('1m 02s', '40k') }],
       },
     },
-    caption('Ask for parallel work in the channel'),
     step(800),
     send({ author: TOMMY, time: 'Today at 9:20 AM', text: 'fix them, one thread per page' }),
     typing('Kimaki'),
@@ -385,30 +436,27 @@ const COORDINATOR = (() => {
     ...pages.map((page, index) =>
       addThread({ channel: 'docs', thread: { id: `c-${page}`, name: `fix docs: ${page}`, mentions: 1 }, wait: index === 0 ? 350 : 160 }),
     ),
-    caption('Five agents work at the same time, each one pings you'),
     step(1800),
-    caption('Every thread is a normal session you can open and steer'),
     post(
-      { author: KIMAKI, time: 'Today at 9:21 AM', text: '-# » **CLI:** fix the code samples in docs/auth.mdx\n-# ◼︎ edit *docs/auth.mdx* (+14-9)\nFixed 3 samples that still used the old `signIn()` API.\n' + footer('52s', '7%') },
+      { author: KIMAKI, time: 'Today at 9:21 AM', text: '-# » **CLI:** fix the code samples in docs/auth.mdx\n-# ◼︎ edit *docs/auth.mdx* (+14-9)\nFixed 3 samples that still used the old `signIn()` API.\n' + footer('52s', '70k') },
       { wait: 0, to: 'c-auth' },
     ),
     open('c-auth', 900),
     step(700),
     send({ author: TOMMY, time: 'Today at 9:23 AM', text: 'also add a passkeys example' }),
     typing('Kimaki'),
-    stream({ author: KIMAKI, time: 'Today at 9:23 AM', text: '-# ◼︎ edit *docs/auth.mdx* (+22)\nAdded a passkeys section with a working `signIn.passkey()` sample.\n' + footer('31s', '9%') }, { wait: 900 }),
+    stream({ author: KIMAKI, time: 'Today at 9:23 AM', text: '-# ◼︎ edit *docs/auth.mdx* (+22)\nAdded a passkeys section with a working `signIn.passkey()` sample.\n' + footer('31s', '90k') }, { wait: 900 }),
     typing(),
     open('docs', 1300),
     step(500),
     send({ author: TOMMY, time: 'Today at 9:25 AM', text: 'status?' }),
     typing('Kimaki'),
-    caption('The coordinator knows what happened in each thread'),
     stream(
       {
         author: KIMAKI,
         time: 'Today at 9:25 AM',
         replyTo: { author: TOMMY, text: 'status?' },
-        text: 'All 5 pages compile again. <~fix docs: auth> also got the passkeys example you asked for. Deploy preview is up.\n' + footer('6s', '5%'),
+        text: 'All 5 pages compile again. <~fix docs: auth> also got the passkeys example you asked for. Deploy preview is up.\n' + footer('6s', '50k'),
       },
       { wait: 900 },
     ),
@@ -419,17 +467,16 @@ const COORDINATOR = (() => {
 const OUTPUT = (() => {
   const result = uid()
   return script(
-    { active: 'o-teaser', channels: [{ id: 'website', name: 'website', threads: [{ id: 'o-teaser', name: 'launch teaser' }] }] },
-    caption('Agents answer with more than text'),
+    {
+      caption: 'Agents reply with tool calls, images, video and buttons',
+      active: 'o-teaser',
+      channels: [{ id: 'website', name: 'website', threads: [{ id: 'o-teaser', name: 'launch teaser' }] }] },
     step(700),
     send({ author: TOMMY, time: 'Today at 2:41 PM', text: 'make a launch teaser for the pricing page: two stills and a 5s clip' }),
     typing('Kimaki'),
-    caption('Tool calls stream in as short lines'),
     stream({ author: KIMAKI, time: 'Today at 2:41 PM', text: '-# ┣ shell _Generate two stills_\n-# ┣ shell _Render a 5s clip with egaki_\n-# ◼︎ write *teaser/clip.mdx* (+48)' }, { wait: 900 }),
-    caption('Images and videos land in the thread'),
     stream({ author: KIMAKI, text: 'Two stills, same palette as the hero:', images: [{ src: '/playground/gen-1.jpg', width: 800, height: 448 }, { src: '/playground/gen-3.jpg', width: 800, height: 448 }] }, { wait: 700 }),
     stream({ author: KIMAKI, text: 'And the clip:', video: { poster: '/playground/gen-2.jpg', duration: '0:05' } }, { wait: 1500 }),
-    caption('Buttons let you pick the next step'),
     stream(
       {
         id: result,
@@ -443,7 +490,7 @@ const OUTPUT = (() => {
     typing(),
     press({ id: result, label: 'Still 2', wait: 2200 }),
     typing('Kimaki'),
-    stream({ author: KIMAKI, text: '-# ◼︎ edit *app/pricing/page.tsx* (+2-1)\nStill 2 is now the `og:image` of /pricing.\n' + footer('1m 38s', '12%') }, { wait: 900 }),
+    stream({ author: KIMAKI, text: '-# ◼︎ edit *app/pricing/page.tsx* (+2-1)\nStill 2 is now the `og:image` of /pricing.\n' + footer('1m 38s', '120k') }, { wait: 900 }),
     typing(),
   )
 })()
@@ -452,14 +499,15 @@ const COLLAB = (() => {
   const source = uid()
   const verdict = uid()
   return script(
-    { active: 'k-button', channels: [{ id: 'web-app', name: 'web-app', threads: [{ id: 'k-button', name: 'signup button color' }] }] },
-    caption('Two people, one thread'),
+    {
+      caption: 'Two people argue in one thread, and the agent settles it',
+      active: 'k-button',
+      channels: [{ id: 'web-app', name: 'web-app', threads: [{ id: 'k-button', name: 'signup button color' }] }] },
     step(700),
     send({ author: TOMMY, time: 'Today at 11:02 AM', text: 'make the signup button green' }),
     typing('Kimaki'),
     stream({ author: KIMAKI, time: 'Today at 11:02 AM', text: '-# ◼︎ edit *Hero.tsx* (+1-1)' }, { wait: 800 }),
     typing('Kimaki', 'Sara'),
-    caption('A new message interrupts the agent, so the latest wins'),
     post({ author: SARA, time: 'Today at 11:02 AM', text: 'NO. PURPLE. green looks like a bank app' }, { wait: 1200 }),
     typing('Kimaki'),
     stream({ author: KIMAKI, text: '-# ◼︎ edit *Hero.tsx* (+1-1)' }, { wait: 700 }),
@@ -472,13 +520,12 @@ const COLLAB = (() => {
     typing('Sara'),
     post({ author: SARA, time: 'Today at 11:04 AM', text: '<@Kimaki> settle this. OBJECTIVELY.' }, { wait: 1100 }),
     typing('Kimaki'),
-    caption('The agent sees the whole argument and settles it'),
     stream(
       {
         id: verdict,
         author: KIMAKI,
         time: 'Today at 11:04 AM',
-        text: '-# ┣ shell _Read 30 days of signup experiments_\nGreen converted at 4.1%, purple at 4.0%. That is a tie, so the **brand color wins**: the button stays purple. I made the hover state green so nobody leaves empty-handed.\n' + footer('41s', '8%'),
+        text: '-# ┣ shell _Read 30 days of signup experiments_\nGreen converted at 4.1%, purple at 4.0%. That is a tie, so the **brand color wins**: the button stays purple. I made the hover state green so nobody leaves empty-handed.\n' + footer('41s', '80k'),
       },
       { wait: 1000 },
     ),
@@ -497,6 +544,7 @@ const BTW = (() => {
   const answerText = 'Drizzle has typed relations and its own migrations. Kysely only builds queries, so you would keep Prisma just for migrations.'
   return script(
     {
+      caption: 'End a message with ". btw" to ask a side question while the agent keeps working',
       active: 'b-drizzle',
       channels: [{ id: 'api', name: 'api', threads: [{ id: 'b-drizzle', name: 'migrate to drizzle' }] }],
       messages: {
@@ -507,23 +555,17 @@ const BTW = (() => {
       },
       typing: ['Kimaki'],
     },
-    caption('The agent is busy with a long task'),
     step(900),
     post({ author: KIMAKI, text: '-# ◼︎ edit *src/routes/users.ts* (+12-15)' }, { wait: 700 }),
-    caption('End a message with ". btw" to ask on the side'),
     send({ id: question, author: TOMMY, time: 'Today at 3:12 PM', text: 'wait, why drizzle and not kysely? btw' }),
-    caption('A fork answers right away, as a reply'),
     post({ id: answer, author: KIMAKI, time: 'Today at 3:12 PM', replyTo: { author: TOMMY, text: 'wait, why drizzle and not kysely? btw' }, text: '-# starting side chat...' }, { wait: 450 }),
     post({ author: KIMAKI, time: 'Today at 3:12 PM', text: '-# ◼︎ edit *src/routes/posts.ts* (+9-11)' }, { wait: 900 }),
     patch({ id: answer, wait: 900 }, (message) => ({ ...message, text: answerText })),
-    caption('The main run never stops'),
     post({ author: KIMAKI, text: '-# ◼︎ edit *src/routes/billing.ts* (+21-24)' }, { wait: 1100 }),
-    caption('Reply to the answer to keep the side chat going'),
     send({ id: followUp, author: TOMMY, time: 'Today at 3:13 PM', replyTo: { author: KIMAKI, text: answerText }, text: 'is it slower?' }),
     post({ id: answer2, author: KIMAKI, time: 'Today at 3:13 PM', replyTo: { author: TOMMY, text: 'is it slower?' }, text: '-# starting side chat...' }, { wait: 450 }),
     patch({ id: answer2, wait: 1000 }, (message) => ({ ...message, text: 'No. Both send plain SQL. Drizzle adds no query engine at runtime.' })),
-    caption('The main session finishes as if nothing happened'),
-    stream({ author: KIMAKI, time: 'Today at 3:14 PM', text: 'Moved all 14 queries to Drizzle and removed Prisma.\n' + footer('4m 51s', '31%') }, { wait: 1300 }),
+    stream({ author: KIMAKI, time: 'Today at 3:14 PM', text: 'Moved all 14 queries to Drizzle and removed Prisma.\n' + footer('4m 51s', '310k') }, { wait: 1300 }),
     typing(),
   )
 })()
@@ -531,6 +573,7 @@ const BTW = (() => {
 const FORK = (() =>
   script(
     {
+      caption: 'End a message with ". fork" to split related work into a new thread',
       sidebar: true,
       active: 'f-checkout',
       channels: [{ id: 'api', name: 'api', threads: [{ id: 'f-limits', name: 'add rate limits' }, { id: 'f-checkout', name: 'add stripe checkout' }] }],
@@ -542,9 +585,7 @@ const FORK = (() =>
       },
       typing: ['Kimaki'],
     },
-    caption('The agent is building checkout'),
     step(900),
-    caption('End a message with ". fork" to split off related work'),
     send({ author: TOMMY, time: 'Today at 5:33 PM', text: 'also write a test for refund webhooks. fork' }),
     post({ author: KIMAKI, time: 'Today at 5:33 PM', replyTo: { author: TOMMY, text: 'also write a test for refund webhooks. fork' }, text: '-# Session forked! Continue in <~fork: also write a test for refund webhooks>' }, { wait: 500 }),
     addThread({ channel: 'api', thread: { id: 'f-fork', name: 'fork: also write a test for refund webhooks', mentions: 1 }, wait: 200 }),
@@ -552,20 +593,19 @@ const FORK = (() =>
       { author: KIMAKI, time: 'Today at 5:33 PM', text: '-# Reusing context from <~add stripe checkout>\n-# » **Tommy:** also write a test for refund webhooks' },
       { wait: 0, to: 'f-fork' },
     ),
-    caption('The fork has the full context, in its own thread'),
     open('f-fork', 1100),
     typing('Kimaki'),
-    stream({ author: KIMAKI, text: '-# ◼︎ write *test/refund.test.ts* (+47)\n-# ┣ shell _pnpm test refund_\nThe test replays a signed `charge.refunded` event and checks the order flips to refunded. Passes.\n' + footer('1m 12s', '24%') }, { wait: 800 }),
+    stream({ author: KIMAKI, text: '-# ◼︎ write *test/refund.test.ts* (+47)\n-# ┣ shell _pnpm test refund_\nThe test replays a signed `charge.refunded` event and checks the order flips to refunded. Passes.\n' + footer('1m 12s', '240k') }, { wait: 800 }),
     typing(),
     markUnread('f-checkout', 600),
-    caption('Meanwhile the original thread kept going'),
-    post({ author: KIMAKI, time: 'Today at 5:35 PM', text: '-# ◼︎ edit *app/pricing/page.tsx* (+18-3)\nCheckout is live on /pricing for the pro plan.\n' + footer('3m 40s', '27%') }, { wait: 0, to: 'f-checkout' }),
+    post({ author: KIMAKI, time: 'Today at 5:35 PM', text: '-# ◼︎ edit *app/pricing/page.tsx* (+18-3)\nCheckout is live on /pricing for the pro plan.\n' + footer('3m 40s', '270k') }, { wait: 0, to: 'f-checkout' }),
     open('f-checkout', 1100),
   ))()
 
 const REFERENCES = (() =>
   script(
     {
+      caption: 'Type # to point the agent at another project or a past session',
       sidebar: true,
       active: 'r-client',
       channels: [
@@ -573,7 +613,6 @@ const REFERENCES = (() =>
         { id: 'api', name: 'api', threads: [{ id: 'r-rename', name: 'rename user endpoints' }] },
       ],
     },
-    caption('Type # to mention another project or a past session'),
     step(700),
     ...type('<#api> renamed getUser to fetchUser in #ren'),
     step(250, (scene) => ({
@@ -588,22 +627,20 @@ const REFERENCES = (() =>
     ...type('. update this app to match'),
     submit({ author: TOMMY, time: 'Today at 10:12 AM' }),
     typing('Kimaki'),
-    caption('The agent reads that thread and finds the other project'),
     stream(
       {
         author: KIMAKI,
         time: 'Today at 10:12 AM',
-        text: '-# ┣ shell _Read the rename user endpoints thread_\n-# ┣ shell _Find the api project folder_\n-# ◼︎ edit *src/lib/client.ts* (+6-6)\nUpdated 6 calls to `fetchUser`, the same rename <~rename user endpoints> made in <#api>.\n' + footer('58s', '11%'),
+        text: '-# ┣ shell _Read the rename user endpoints thread_\n-# ┣ shell _Find the api project folder_\n-# ◼︎ edit *src/lib/client.ts* (+6-6)\nUpdated 6 calls to `fetchUser`, the same rename <~rename user endpoints> made in <#api>.\n' + footer('58s', '110k'),
       },
       { wait: 800 },
     ),
     typing(),
-    caption('It can also start work in another project'),
     send({ author: TOMMY, time: 'Today at 10:14 AM', text: 'ask <#api> to publish the sdk with this change' }),
     typing('Kimaki'),
     stream({ author: KIMAKI, time: 'Today at 10:14 AM', text: '-# ┣ shell _Start a thread in #api_' }, { wait: 800 }),
     addThread({ channel: 'api', thread: { id: 'r-sdk', name: 'publish sdk 2.1', mentions: 1 }, wait: 300 }),
-    stream({ author: KIMAKI, text: 'Started <~publish sdk 2.1> in <#api>. It publishes once the tests pass.\n' + footer('12s', '12%') }, { wait: 500 }),
+    stream({ author: KIMAKI, text: 'Started <~publish sdk 2.1> in <#api>. It publishes once the tests pass.\n' + footer('12s', '120k') }, { wait: 500 }),
     typing(),
   ))()
 
@@ -611,6 +648,7 @@ const QUEUE = (() => {
   const queued = uid()
   return script(
     {
+      caption: 'End a message with ". queue" to send it when the current run ends',
       active: 'q-auth',
       channels: [{ id: 'api', name: 'api', threads: [{ id: 'q-auth', name: 'move auth into a module' }] }],
       messages: {
@@ -621,19 +659,15 @@ const QUEUE = (() => {
       },
       typing: ['Kimaki'],
     },
-    caption('A plain message would interrupt the run'),
     step(800),
-    caption('End it with ". queue" to send it when the run ends'),
     send({ id: queued, author: TOMMY, time: 'Today at 6:03 PM', text: 'then run the tests and commit. queue' }),
     react({ id: queued, emoji: '⏳', wait: 350 }),
-    caption('⏳ means it waits in the queue'),
     post({ author: KIMAKI, time: 'Today at 6:03 PM', text: '-# ◼︎ edit *src/auth/session.ts* (+40-2)' }, { wait: 1100 }),
     post({ author: KIMAKI, text: '-# ◼︎ edit *src/routes/login.ts* (+3-9)' }, { wait: 900 }),
-    stream({ author: KIMAKI, text: 'Auth lives in `src/auth/` now. Routes import it from one place.\n' + footer('2m 05s', '18%') }, { wait: 800 }),
+    stream({ author: KIMAKI, text: 'Auth lives in `src/auth/` now. Routes import it from one place.\n' + footer('2m 05s', '180k') }, { wait: 800 }),
     unreact({ id: queued, emoji: '⏳', wait: 900 }),
-    react({ id: queued, emoji: '▶️', wait: 0 }),
-    caption('▶️ means it was sent: the queued run starts'),
-    stream({ author: KIMAKI, time: 'Today at 6:05 PM', text: '-# ┣ shell _pnpm test_\n-# ┣ shell _git commit -m "move auth into src/auth"_\nAll 212 tests pass. Committed `4f2a9c1`.\n' + footer('47s', '20%') }, { wait: 700 }),
+    post({ author: KIMAKI, time: 'Today at 6:05 PM', replyTo: { author: TOMMY, text: 'then run the tests and commit. queue' }, text: '-# Queued message sent' }, { wait: 0 }),
+    stream({ author: KIMAKI, time: 'Today at 6:05 PM', text: '-# ┣ shell _pnpm test_\n-# ┣ shell _git commit -m "move auth into src/auth"_\nAll 212 tests pass. Committed `4f2a9c1`.\n' + footer('47s', '200k') }, { wait: 700 }),
     typing(),
   )
 })()
@@ -641,6 +675,7 @@ const QUEUE = (() => {
 const ROUTINES = (() =>
   script(
     {
+      caption: 'A nightly routine runs for days and mentions you only when needed',
       sidebar: true,
       active: 's-setup',
       channels: [{ id: 'web-app', name: 'web-app', threads: [{ id: 's-setup', name: 'nightly e2e' }] }],
@@ -651,14 +686,12 @@ const ROUTINES = (() =>
             id: uid(),
             author: KIMAKI,
             time: 'Today at 7:40 PM',
-            text: "-# ┣ shell _kimaki send --send-at '0 2 * * *'_\nDone. A routine starts a new thread every night at 02:00 UTC.\n" + footer('14s', '3%'),
+            text: "-# ┣ shell _kimaki send --send-at '0 2 * * *'_\nDone. A routine starts a new thread every night at 02:00 UTC.\n" + footer('14s', '30k'),
           },
         ],
       },
     },
-    caption('A routine runs a prompt on a schedule'),
     step(1800),
-    caption('Every night it starts a fresh thread'),
     addThread({ channel: 'web-app', thread: { id: 's-run1', name: 'nightly e2e: Dec 16' }, wait: 400 }),
     post(
       {
@@ -670,16 +703,12 @@ const ROUTINES = (() =>
       { wait: 0, to: 's-run1' },
     ),
     open('s-run1', 900),
-    caption('The agent can sleep and wake up hours later'),
-    post({ author: KIMAKI, text: "-# ┣ shell _kimaki sleep --duration 2h --reason 'waiting for CI'_\nCI is running, I will check back in 2 hours.\n" + footer('6m 10s', '19%') }, { wait: 1400 }),
-    post({ author: KIMAKI, time: '4:00 AM', text: "-# Woke after sleeping until 2026-12-16 04:00 UTC. Reason: waiting for CI\nCI is green. Merged #212, <@Tommy> it's in.\n" + footer('22s', '20%') }, { wait: 2000 }),
-    caption('Same session, full context, no tokens spent while it slept'),
+    post({ author: KIMAKI, text: "-# ┣ shell _kimaki sleep --duration 2h --reason 'waiting for CI'_\nCI is running, I will check back in 2 hours.\n" + footer('6m 10s', '190k') }, { wait: 1400 }),
+    post({ author: KIMAKI, time: '4:00 AM', text: "-# Woke after sleeping until 2026-12-16 04:00 UTC. Reason: waiting for CI\nCI is green. Merged #212, <@Tommy> it's in.\n" + footer('22s', '200k') }, { wait: 2000 }),
     step(1500),
     addThread({ channel: 'web-app', thread: { id: 's-run2', name: 'nightly e2e: Dec 17' }, wait: 600 }),
-    post({ author: KIMAKI, time: '2:00 AM', dayBefore: 'December 17, 2026', text: '-# » **CLI:** Read routines/nightly-e2e.md and follow instructions\n-# ┣ shell _pnpm e2e_\nAll 148 tests pass. Nothing to fix.\n' + footer('3m 02s', '9%') }, { wait: 0, to: 's-run2' }),
-    caption('Night after night, with no one around'),
+    post({ author: KIMAKI, time: '2:00 AM', dayBefore: 'December 17, 2026', text: '-# » **CLI:** Read routines/nightly-e2e.md and follow instructions\n-# ┣ shell _pnpm e2e_\nAll 148 tests pass. Nothing to fix.\n' + footer('3m 02s', '90k') }, { wait: 0, to: 's-run2' }),
     open('s-run2', 900),
-    caption('It mentions you only when there is something to review'),
     addThread({ channel: 'web-app', thread: { id: 's-run3', name: 'nightly e2e: Dec 18', mentions: 1 }, wait: 2200 }),
   ))()
 
