@@ -1020,6 +1020,27 @@ export const app = new Spiceflow({
     },
   })
 
+  // https bridge for the OpenCode desktop deep link, because Discord only links http(s) URLs.
+  // /session-id in the bot links here.
+  .route({
+    method: 'GET',
+    path: '/opencode/session/:id',
+    handler({ params }) {
+      // Only full OpenCode session IDs, so this never redirects anywhere else.
+      if (!OPENCODE_SESSION_ID.test(params.id)) {
+        return new Response('Invalid OpenCode session ID', { status: 400 })
+      }
+      return new Response(openInOpencodePage(params.id), {
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          'Referrer-Policy': 'no-referrer',
+          'X-Robots-Tag': 'noindex',
+        },
+      })
+    },
+  })
+
   // Holocron docs mounted last so explicit routes above take priority.
   .use(holocronApp)
 
@@ -1030,6 +1051,48 @@ export default {
   // Re-exported here so Vite's tree-shaker keeps the class in the bundle.
   // Cloudflare Workers requires DO classes to be exported from the entry.
   SlackBridgeDO,
+}
+
+// Same shape the OpenCode app links (session-ui markdown-session-links.ts).
+const OPENCODE_SESSION_ID = /^ses_[A-Za-z0-9]{26}$/
+
+// The OpenCode desktop, iOS and Android apps all open opencode://session/<id>.
+// The page jumps there at once; the button and fallback text cover a blocked or missing app.
+function openInOpencodePage(sessionId: string): string {
+  const deepLink = `opencode://session/${sessionId}`
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Open in OpenCode</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #fff; color: #171717; font: 15px/1.5 system-ui, -apple-system, sans-serif; }
+  main { max-width: 420px; padding: 24px; text-align: center; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px; }
+  a.button { display: inline-block; padding: 10px 20px; border-radius: 8px; background: #171717; color: #fff; text-decoration: none; font-weight: 500; }
+  p { color: #525252; margin: 20px 0 0; }
+  code { font-size: 13px; background: #f5f5f5; padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0a0a0a; color: #fafafa; }
+    a.button { background: #fafafa; color: #0a0a0a; }
+    p { color: #a3a3a3; }
+    code { background: #262626; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Open in OpenCode</h1>
+  <a class="button" href="${deepLink}">Open session in OpenCode</a>
+  <p>Nothing happened? Install the <a href="https://opencode.ai/download">OpenCode app</a> for desktop, iPhone or Android, or attach from a terminal:</p>
+  <p><code>opencode --session ${sessionId}</code></p>
+</main>
+<script>location.href = ${JSON.stringify(deepLink)}</script>
+</body>
+</html>
+`
 }
 
 function toResponse(response: {

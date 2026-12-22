@@ -17,6 +17,7 @@ import * as errore from 'errore'
 import dedent from 'string-dedent'
 
 import { oc, type Bot } from '../bot.ts'
+import { gatewayUrlsFromEnv } from '../credentials.ts'
 import { ConfigError, DiscordError } from '../errors.ts'
 import { asSubtext } from '../format-parts.ts'
 import {
@@ -54,12 +55,16 @@ export function sessionIdReply({
   sessionId,
   threadId,
   directory,
+  website,
 }: {
   sessionId: string
   threadId: string
   directory: string | null
+  website: string
 }): string {
   const attach = directory ? `opencode ${shellQuote(directory)} --session ${sessionId}` : `opencode --session ${sessionId}`
+  // Discord only links http(s) URLs: the website page jumps to opencode://session/<id>,
+  // which the OpenCode desktop, iOS and Android apps open. <> suppresses the embed.
   return dedent`
     **Session ID:** \`${sessionId}\`
     **Thread ID:** \`${threadId}\`
@@ -67,6 +72,7 @@ export function sessionIdReply({
     \`\`\`bash
     ${attach}
     \`\`\`
+    [Open in OpenCode](<${website}/opencode/session/${sessionId}>)
   `
 }
 
@@ -306,7 +312,7 @@ async function sessionIdCommand(bot: Bot, interaction: ChatInputCommandInteracti
     return
   }
   await interaction.reply({
-    content: sessionIdReply({ sessionId: target.sessionId, threadId: target.conversation.id, directory: target.directory }),
+    content: sessionIdReply({ sessionId: target.sessionId, threadId: target.conversation.id, directory: target.directory, website: gatewayUrlsFromEnv().website }),
     flags: MessageFlags.Ephemeral,
   })
 }

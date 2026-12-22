@@ -289,7 +289,8 @@ test('/session-id shows the session, thread and attach command; events are recor
     **Attach command:**
     \`\`\`bash
     opencode PROJECT --session ses_X
-    \`\`\`"
+    \`\`\`
+    [Open in OpenCode](<https://kimaki.dev/opencode/session/ses_X>)"
   `)
 
   const lines = fs.readFileSync(sessionEventsFile({ dataDir, threadId: helloThreadId }), 'utf8').trim().split('\n')
