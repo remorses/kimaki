@@ -47,4 +47,6 @@ kimaki logs --follow  # print the log and follow new lines
 
 **Restart.** The root `kimaki` process supervises the bot as a child process. `kimaki restart` starts the bot again with the code on disk. Sessions keep running in OpenCode.
 
+**Crashes.** The root process also starts the bot again when it crashes, after 1 second. Repeated crashes wait longer, up to 60 seconds. The log of the crashed run stays in `<data-dir>/kimaki.log`. A first start that fails, for example because of a wrong flag, exits instead.
+
 **Profiling.** `kimaki profile cpu` records a CPU profile of the running bot (default 20 seconds). `kimaki profile heap` writes a heap snapshot. Files land in `<data-dir>/profiles/`. Open `.cpuprofile` files in Chrome DevTools (Performance tab).

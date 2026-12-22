@@ -121,7 +121,7 @@ kimaki posts `-# prompt cache miss: ...` in the thread when the cached prefix of
 
 # restarting the discord bot
 
-ONLY restart the discord bot if the user explicitly asks for it. run `kimaki restart`: the root `kimaki` process supervises the bot as a child and spawns it again with the code on disk. sessions keep running in OpenCode. `kimaki profile cpu` and `kimaki profile heap` write profiles to `<dataDir>/profiles/`.
+ONLY restart the discord bot if the user explicitly asks for it. run `kimaki restart`: the root `kimaki` process supervises the bot as a child and spawns it again with the code on disk. it also spawns the bot again after a crash (1s, doubling to 60s), unless the first start failed; changes to `supervise()` itself need a stop and start of `kimaki`. sessions keep running in OpenCode. `kimaki profile cpu` and `kimaki profile heap` write profiles to `<dataDir>/profiles/`.
 
 ## running parallel kimaki processes
 
@@ -189,7 +189,7 @@ always use `createLogger('PREFIX')` from `logger.ts` instead of console so logs 
 
 **logs go to stderr, never stdout.** stdout is only for command results: CLI subcommand output (`--json`, tables, markdown), onboarding prompts and install URLs, and the programmatic `data: {...}` events. anything else on stdout breaks piped commands and shows up inside the OpenCode TUI. plugin code (`kimaki/src/plugin/`) writes nothing to stdout or stderr.
 
-logs also go to `<dataDir>/kimaki.log` (default `~/.kimaki/kimaki.log`), reset on every bot start. `kimaki logs` prints the path; `kimaki logs --follow` prints the log and follows new lines.
+logs also go to `<dataDir>/kimaki.log` (default `~/.kimaki/kimaki.log`), reset on every bot start except after a crash. `kimaki logs` prints the path; `kimaki logs --follow` prints the log and follows new lines.
 
 ## debugging a session
 

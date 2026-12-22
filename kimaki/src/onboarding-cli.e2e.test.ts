@@ -187,7 +187,17 @@ test('kimaki --gateway without a TTY installs, onboards and reports ready on std
   })
   const after = JSON.parse((await cli(['status', '--json'])).stdout) as { pid: number }
   expect({ newPid: after.pid !== before.pid, supervisorAlive: child.exitCode === null }).toEqual({ newPid: true, supervisorAlive: true })
-}, 40_000)
+
+  // A crash: the supervisor starts the bot again.
+  process.kill(after.pid, 'SIGKILL')
+  await waitFor({
+    label: `third ready event (stderr: ${output.stderr.slice(-500)})`,
+    check: async () => sseEvents(output.stdout).filter((event) => event['type'] === 'ready').length === 3,
+  })
+  expect(child.exitCode).toBe(null)
+  // A respawn appends: the log of the crashed run stays in kimaki.log.
+  expect(fs.readFileSync(path.join(dataDir, 'kimaki.log'), 'utf8').match(/^--- kimaki log started/gm)).toHaveLength(2)
+}, 50_000)
 
 test('--install-url --gateway prints the install URL with the callback and exits', async () => {
   const otherDataDir = tempDataDir()

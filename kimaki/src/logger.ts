@@ -27,14 +27,14 @@ type Color = Parameters<typeof util.styleText>[0]
 const logTarget: { fd: number | null } = { fd: null }
 
 // Starts a fresh kimaki.log on every bot start. The previous run moves to
-// kimaki.previous.log, so the reason of a crash survives the restart.
-export function setLogFile({ dataDir }: { dataDir: string }): ConfigError | void {
+// kimaki.previous.log. `keep`: append instead, so repeated crashes never rotate the first one away.
+export function setLogFile({ dataDir, keep = false }: { dataDir: string; keep?: boolean }): ConfigError | void {
   const file = path.join(dataDir, 'kimaki.log')
   const opened = errore.try(
     () => {
       fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
       fs.chmodSync(dataDir, 0o700)
-      if (fs.existsSync(file)) fs.renameSync(file, path.join(dataDir, 'kimaki.previous.log'))
+      if (!keep && fs.existsSync(file)) fs.renameSync(file, path.join(dataDir, 'kimaki.previous.log'))
       const fd = fs.openSync(file, 'a', 0o600)
       fs.writeSync(fd, `--- kimaki log started at ${new Date().toISOString()} (PID ${process.pid}) ---\n`)
       return fd

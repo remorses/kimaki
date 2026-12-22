@@ -44,29 +44,55 @@ async function followFile(file: string): Promise<never> {
   }
 }
 
-// The root command runs the bot in a child process and starts it again when it
-// exits with RESTART_EXIT_CODE (`kimaki restart`), so a restart loads new code:
+// The child's message to the supervisor once Discord and OpenCode are connected.
+const BOT_STARTED = 'started'
+const CRASH_DELAY_MS = 1_000
+const MAX_CRASH_DELAY_MS = 60_000
+// A bot that ran this long was healthy: its next crash waits CRASH_DELAY_MS again.
+const HEALTHY_RUN_MS = 10 * 60_000
+
+// The root command runs the bot in a child process and keeps it alive:
 //
 //   kimaki (supervisor) ──spawn, same argv, KIMAKI_SUPERVISED=1──▶ bot
 //        ▲                                                         │
-//        └──────────── exit 75: spawn again; other code: exit ─────┘
+//        ├── exit 75 (`kimaki restart`): spawn again, loads new code
+//        ├── crash after BOT_STARTED: spawn again in 1s, 2s, 4s ... 60s
+//        └── exit 0, a stop signal, or a first start that failed: exit
 //
 // The child shares the terminal (stdio inherit), so onboarding prompts work.
-// The IPC channel only exists so the child sees `disconnect` if the supervisor dies.
+// Over the IPC channel the child sends BOT_STARTED and sees `disconnect` if the supervisor dies.
 async function supervise(): Promise<never> {
-  const state: { child: ChildProcess | null } = { child: null }
+  const state: { child: ChildProcess | null; started: boolean; crashes: number } = { child: null, started: false, crashes: 0 }
+  const stop = new AbortController()
   // Ctrl+C reaches both processes; `kill <supervisor pid>` reaches only this one.
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => state.child?.kill('SIGTERM'))
+    process.on(signal, () => {
+      stop.abort()
+      state.child?.kill('SIGTERM')
+    })
   }
   // Resolved before any Node upgrade: `kimaki restart` must not spawn the deleted binary.
   const node = stableNodePath()
+  const args = process.argv.slice(1)
+  // A respawn must not ask for credentials again, nor stop a bot the user started meanwhile.
+  // --restart-onboarding ignored KIMAKI_BOT_TOKEN: the respawn uses the credentials saved then.
+  const ignoreEnvToken = args.includes('--restart-onboarding')
+  const respawnArgs = [...args.filter((arg) => arg !== '--restart-onboarding' && arg !== '--if-not-running'), '--if-not-running']
   while (true) {
-    const child = spawn(node, [...process.execArgv, ...process.argv.slice(1)], {
+    const spawnedAt = Date.now()
+    const child = spawn(node, [...process.execArgv, ...(state.started ? respawnArgs : args)], {
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
-      env: { ...process.env, KIMAKI_SUPERVISED: '1' },
+      env: {
+        ...process.env,
+        KIMAKI_SUPERVISED: '1',
+        ...(state.crashes > 0 && { KIMAKI_KEEP_LOG: '1' }),
+        ...(state.started && ignoreEnvToken && { KIMAKI_BOT_TOKEN: undefined }),
+      },
     })
     state.child = child
+    child.on('message', (message) => {
+      if (message === BOT_STARTED) state.started = true
+    })
     const code = await new Promise<number>((resolve) => {
       child.once('error', (error) => {
         process.stderr.write(`Cannot start the kimaki bot process: ${error.message}\n`)
@@ -74,8 +100,20 @@ async function supervise(): Promise<never> {
       })
       child.once('exit', (exitCode, signal) => resolve(exitCode ?? (signal ? 1 : 0)))
     })
-    if (code !== RESTART_EXIT_CODE) process.exit(code)
-    process.stderr.write('Restarting kimaki...\n')
+    if (code === 0 || stop.signal.aborted) process.exit(code)
+    if (code === RESTART_EXIT_CODE) {
+      process.stderr.write('Restarting kimaki...\n')
+      state.crashes = 0
+      continue
+    }
+    // Wrong flags, no credentials, port in use: starting again would fail the same way.
+    if (!state.started) process.exit(code)
+    if (Date.now() - spawnedAt > HEALTHY_RUN_MS) state.crashes = 0
+    const delayMs = Math.min(CRASH_DELAY_MS * 2 ** state.crashes, MAX_CRASH_DELAY_MS)
+    state.crashes++
+    process.stderr.write(`The kimaki bot stopped with an error (exit code ${code}). Starting it again in ${delayMs / 1000}s...\n`)
+    await sleep(delayMs, undefined, { signal: stop.signal }).catch(() => undefined)
+    if (stop.signal.aborted) process.exit(code)
   }
 }
 
@@ -105,6 +143,8 @@ export function registerStartCommand(cli: Goke) {
       // OpenCode and agent shells inherit process.env: a bot started from a
       // session (tests) would otherwise think it is supervised and SIGTERM itself on restart.
       delete process.env['KIMAKI_SUPERVISED']
+      const keepLog = process.env['KIMAKI_KEEP_LOG'] === '1'
+      delete process.env['KIMAKI_KEEP_LOG']
       // Bot code loads only here: the other subcommands start without it.
       const [
         { startBot },
@@ -161,6 +201,9 @@ export function registerStartCommand(cli: Goke) {
         return
       }
 
+      // The supervisor died during startup: exit, or this bot would hold the lock port alone.
+      const exitOrphaned = () => process.exit(1)
+      process.once('disconnect', exitOrphaned)
       // Stops a running bot of this port (V1 or V2) before the migration and
       // onboarding, which must not run while it still writes. Before the log
       // reset, so the stopped bot (or the one --if-not-running leaves running) keeps its kimaki.log.
@@ -173,7 +216,7 @@ export function registerStartCommand(cli: Goke) {
         }
         failStartup(lock)
       }
-      const logFile = setLogFile({ dataDir })
+      const logFile = setLogFile({ dataDir, keep: keepLog })
       if (logFile instanceof Error) failStartup(logFile)
       // A crash goes to kimaki.log too (Node still prints it and exits).
       process.on('uncaughtExceptionMonitor', (error, origin) => logger.error(`crash (${origin})`, error))
@@ -232,6 +275,7 @@ export function registerStartCommand(cli: Goke) {
         sortChannels: Boolean(options.sortChannels),
       })
       if (bot instanceof Error) failStartup(bot)
+      if (process.connected) process.send?.(BOT_STARTED)
       // exit() keeps process.exitCode: the restart route sets RESTART_EXIT_CODE before its SIGTERM.
       const shutdown = () => {
         void bot.stop().then(() => process.exit())
@@ -239,6 +283,7 @@ export function registerStartCommand(cli: Goke) {
       process.once('SIGTERM', shutdown)
       process.once('SIGINT', shutdown)
       // The supervisor died (SIGKILL, crash): nobody owns this bot anymore.
+      process.off('disconnect', exitOrphaned)
       process.once('disconnect', shutdown)
 
       const gateway = credentials.mode === 'gateway'
