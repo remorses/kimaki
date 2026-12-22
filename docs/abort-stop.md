@@ -12,8 +12,10 @@ description: Recorded evidence, stop ownership, and regression coverage for Kima
 1. Interrupt the target immediately, then clear queued prompts and pending UI.
 2. Discover descendants through paginated OpenCode session queries.
 3. Cancel background jobs and interrupt descendants until OpenCode reports no active executions or cleanup.
-4. Remove shells whose `metadata.sessionID` belongs to the target tree.
-5. Clear completion notices and recheck jobs, inboxes, and active executions in that order.
+4. Remove shells whose `metadata.sessionID` belongs to the target tree, in every loaded location: a shell stays in the folder it started in after the session moves.
+5. Clear completion notices and recheck jobs, inboxes, and active executions in that order. Kimaki notes stay: synthetic items with a `kimaki-*` source (coordinator history) and `--notify-only` prompts (`metadata.note`). They come from independent work and wait for the next run.
+
+A btw deleted in OpenCode keeps its Kimaki binding. Its interrupt fails with `SessionNotFoundError`, so abort leaves it out of the stop instead of failing the whole tree.
 6. Confirm the stop only when the tree is idle. Report an incomplete stop on error or timeout.
 
 Slash abort includes the root and all bound btws, including idle btws with detached work. CLI abort of a btw includes only that btw and its descendants. A fork in another thread and an unrelated session in the same folder are outside the stop scope.
@@ -71,4 +73,4 @@ The drain checks `session.active()` instead of awaiting `session.wait()`. Native
 
 **A stop does not undo completed side effects.** Cancellation notices can briefly start an execution while cleanup is in progress. Abort drains those executions before it confirms success. Discord can still deliver output already queued before the stop. Independent threads, recurring routines, and work submitted after the acknowledgement remain independent.
 
-If the service disconnects or cleanup exceeds 30 seconds, Kimaki reports an incomplete stop. It does not claim that all work stopped.
+If the service disconnects or cleanup exceeds 30 seconds, Kimaki reports an incomplete stop. It does not claim that all work stopped. `kimaki session abort` waits 40 seconds, so that reason reaches the CLI before its own request timeout.

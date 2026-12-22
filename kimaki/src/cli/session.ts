@@ -30,6 +30,8 @@ import {
 } from './shared.ts'
 
 const execFileAsync = promisify(execFile)
+// Longer than ABORT_TIMEOUT_MS in abort.ts, so the bot's "abort incomplete" reason arrives first.
+const ABORT_CLI_TIMEOUT_MS = 40_000
 
 // list, sync, wait, editors, diff, url
 export function registerSessionQueryCommands(cli: Goke) {
@@ -169,7 +171,7 @@ export function registerSessionQueryCommands(cli: Goke) {
 export function registerSessionActionCommands(cli: Goke) {
   cli.command('session abort [id]', 'Stop the running turn and clear its queue')
     .option('--data-dir <path>', DATA_DIR_HELP)
-    .action(async (id, options) => action({ route: 'session.abort', dataDir: options.dataDir, input: targetOrEnv(id) }))
+    .action(async (id, options) => action({ route: 'session.abort', dataDir: options.dataDir, input: targetOrEnv(id), signal: AbortSignal.timeout(ABORT_CLI_TIMEOUT_MS) }))
 
   cli.command('session archive [id]', 'Archive a session thread')
     .option('--data-dir <path>', DATA_DIR_HELP)

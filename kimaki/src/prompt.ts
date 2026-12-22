@@ -298,20 +298,6 @@ export function shell(bot: Bot, { threadId, sessionId, command }: { threadId: st
     })
 }
 
-// User shells of a session that still run (for /abort).
-export async function killShells(bot: Bot, { sessionId, signal }: { sessionId: string; signal: AbortSignal }): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
-  const info = await oc(bot, 'session.get', (client) => client.session.get({ sessionID: sessionId }, { signal }))
-  if (info instanceof Error) return info
-  const location = { directory: info.location.directory }
-  const shells = await oc(bot, 'shell.list', (client) => client.shell.list({ location }, { signal }))
-  if (shells instanceof Error) return shells
-  const running = shells.data.filter((item) => item.status === 'running' && item.metadata['sessionID'] === sessionId)
-  for (const item of running) {
-    const removed = await oc(bot, 'shell.remove', (client) => client.shell.remove({ id: item.id, location }, { signal }))
-    if (removed instanceof Error) return removed
-  }
-}
-
 // `/name args`: an OpenCode command when the project has it, else plain text.
 async function command(
   bot: Bot,

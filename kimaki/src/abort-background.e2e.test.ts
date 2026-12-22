@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import http from 'node:http'
+import path from 'node:path'
 import type { ServerResponse } from 'node:http'
 import type { DeterministicMatcher } from 'opencode-deterministic-provider'
 import { afterAll, beforeAll, expect, test } from 'vitest'
@@ -66,6 +67,7 @@ beforeAll(async () => {
       finalText: 'Child work started',
     }),
     { id: 'continued', priority: 500, when: { latestUserTextIncludes: 'after-abort-marker' }, then: { parts: textParts('New work runs') } },
+    { id: 'cleanup', priority: 500, when: { latestUserTextIncludes: 'cleanup-abort-marker' }, then: { parts: textParts('Cleanup ready') } },
   ]
   dataDir = tempDataDir()
   ;[server, twin] = await Promise.all([startOpencodeTestServer({
@@ -205,6 +207,51 @@ test('/abort discovers a background child outside the rendered view and leaves a
   await client.shell.remove({ id: shell.data.id, location: { directory: server.projectDirectory } })
   releaseChild.resolve()
   releaseParent.resolve()
+})
+
+test('/abort stops shells in an older cwd, skips a deleted btw and keeps Kimaki notes', async () => {
+  const { discord, channelId } = twin
+  const existing = new Set((await discord.channel(channelId).getThreads()).map((thread) => thread.id))
+  await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: 'Start cleanup-abort-marker' })
+  const thread = await discord.channel(channelId).waitForThread({ timeout: 8_000, predicate: (candidate) => !existing.has(candidate.id) })
+  await waitForFooter({ discord, threadId: thread.id })
+  const client = await server.client()
+  const sessionID = bot.store.getState().roots[thread.id]!
+  await discord.thread(thread.id).user(TEST_USER_ID).sendMessage({ content: 'after-abort-marker. btw' })
+  await waitForBotMessageContaining({ discord, threadId: thread.id, text: 'New work runs' })
+  const btw = Object.entries(bot.store.getState().btws).find(([, id]) => id === thread.id)![0]
+  await client.session.wait({ sessionID: btw })
+  // Deleted in OpenCode, still bound in Kimaki.
+  await client.session.remove({ sessionID: btw })
+  const location = { directory: server.projectDirectory }
+  const shell = await client.shell.create({ command: 'tail -f /dev/null', metadata: { sessionID }, location })
+  const moved = path.join(server.projectDirectory, 'moved-cwd')
+  fs.mkdirSync(moved, { recursive: true })
+  await client.session.move({ sessionID, directory: moved, delivery: 'steer' })
+  await client.session.wait({ sessionID })
+  expect((await client.session.get({ sessionID })).location.directory.endsWith('moved-cwd')).toBe(true)
+  await client.session.synthetic({ sessionID, text: 'coordinator history', description: 'worker finished', metadata: { source: 'kimaki-session' }, resume: false })
+  await client.session.prompt({ sessionID, text: 'thread note', delivery: 'steer', resume: false, metadata: { note: true } })
+  await discord.thread(thread.id).user(TEST_USER_ID).runSlashCommand({ name: 'abort' })
+  await waitForBotMessageContaining({ discord, threadId: thread.id, text: 'Request **aborted**' })
+  expect((await discord.thread(thread.id).text()).replace(fs.realpathSync(moved), '<moved>')).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Start cleanup-abort-marker
+    --- from: assistant (TestBot)
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    Cleanup ready
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    --- from: user (tommy)
+    after-abort-marker. btw
+    --- from: assistant (TestBot)
+    New work runs
+    -# Working directory changed to <moved>
+    -# » **user:** thread note
+    -# Request **aborted**"
+  `)
+  expect((await client.shell.list({ location })).data.some((item) => item.id === shell.data.id && item.status === 'running')).toBe(false)
+  const inbox = await client.session.inbox.list({ sessionID })
+  expect(inbox.flatMap((item) => (item.type === 'user' || item.type === 'synthetic' ? [item.payload.text] : []))).toEqual(['coordinator history', 'thread note'])
 })
 
 test('a disconnected service reports an incomplete stop instead of success', async () => {
