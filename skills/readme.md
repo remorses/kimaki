@@ -13,7 +13,7 @@ pnpm sync-skills
 Filter skills at runtime:
 
 ```bash
-kimaki --enable-skill npm-package --enable-skill new-skill
+kimaki --enable-skill opensrc --enable-skill new-skill
 kimaki --disable-skill playwriter --disable-skill zele
 ```
 
