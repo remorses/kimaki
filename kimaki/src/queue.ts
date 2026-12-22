@@ -44,6 +44,8 @@ export type PendingInput = {
   acked: boolean
   // Line from the prompt metadata (scheduled runs) or for prompts sent outside Discord; shown on delivery even without an ack.
   echo: string | null
+  // `kimaki send --notify-only` to a thread: waits for the next run without starting one.
+  note: boolean
 }
 
 export function queuedItems(view: Pick<ThreadView, 'inbox'>): readonly PendingInput[] {
@@ -65,7 +67,7 @@ export function promptFields({ payload, channelId }: { payload: { text: string; 
   const discord = payload.metadata?.['discord']
   // Sent outside Discord (TUI, other clients): echo it like V1 external sync did.
   if (!discord || typeof discord !== 'object' || Array.isArray(discord)) {
-    return { external: true, text, username: null, messageId: null, replyTo: null, echo: text.trim() ? formatEcho({ username: 'user', text }) : null }
+    return { external: true, text, username: null, messageId: null, replyTo: null, echo: text.trim() ? formatEcho({ username: 'user', text }) : null, note: false }
   }
   const username = discord['username']
   const raw = discord['messageId']
@@ -80,7 +82,12 @@ export function promptFields({ payload, channelId }: { payload: { text: string; 
     replyTo: discord['threadId'] === channelId ? messageId : null,
     // Shown when a prompt without a Discord message is taken (wake, scheduled run).
     echo: typeof echo === 'string' ? echo : null,
+    note: isNote(payload.metadata),
   }
+}
+
+export function isNote(metadata: { readonly [key: string]: JsonValue } | undefined): boolean {
+  return metadata?.['note'] === true
 }
 
 function echoLine({ username, text }: { username: string | null; text: string }): string {

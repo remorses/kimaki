@@ -117,9 +117,10 @@ function readWarmup(value: unknown): Warmup | null {
 // busy: a coordinator or a thread of its channel runs. sleeping: a sleep of at most
 // 45 minutes waits for its wake. expiring: a question blocks a queued prompt until it expires.
 // running: the session's own run or a worker note in transit. warmingMs: how long
-// OpenCode's own `warming` keeps it warm after a real request, null when off.
+// OpenCode's own `warming` keeps it warm after a real request, null when off. notes: `--notify-only`
+// notes wait for the next run; a compaction would wake a run that answers them first.
 // From the bot (lock-routes.ts); null when it does not answer (bot stopped): that ends the warmup.
-type WarmupState = { busy: boolean; sleeping: boolean; expiring: boolean; running: boolean; warmingMs: number | null }
+type WarmupState = { busy: boolean; sleeping: boolean; expiring: boolean; running: boolean; notes: boolean; warmingMs: number | null }
 
 async function warmupState({ session, directory }: { session: RoleSession; directory: string }): Promise<WarmupState | null> {
   const dataDir = markerString(session, 'dataDir')
@@ -142,6 +143,7 @@ async function warmupState({ session, directory }: { session: RoleSession; direc
     sleeping: Reflect.get(body, 'sleeping') === true,
     expiring: Reflect.get(body, 'expiring') === true,
     running: Reflect.get(body, 'running') === true,
+    notes: Reflect.get(body, 'notes') === true,
     warmingMs: typeof warmingMs === 'number' && warmingMs > 0 ? warmingMs : null,
   }
 }
@@ -220,7 +222,7 @@ export async function registerWarmup(ctx: Plugin.Context): Promise<() => void> {
     warmups.delete(sessionID)
     await ctx.storage.remove(STORAGE_PREFIX + sessionID).catch(() => undefined)
     // Unknown state (bot stopped) or a run past the cap: never compact blindly.
-    if (!state || state.running) return
+    if (!state || state.running || state.notes) return
     if (await worthCompacting({ sessionID, coordinator: found.coordinator })) await ctx.session.compact({ sessionID, delivery: 'queue' })
   }
 

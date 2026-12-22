@@ -68,7 +68,7 @@ import {
 import { IDLE_REPLY, splitReplies } from './plugin/coordinator.ts'
 import { closePermission, hydratePermissions, showPermission, STATUS, type PendingPermission } from './permissions.ts'
 import { cancelForm, closeForm, formatAnswer, hydrateForms, markExpiring, showForm, withAnswer, type PendingForm } from './questions.ts'
-import { cancelQueued, deliverQueued, enqueueInput, hydrateQueue, promoteQueued, promptFields, queuedItems, type PendingInput } from './queue.ts'
+import { cancelQueued, deliverQueued, enqueueInput, hydrateQueue, isNote, promoteQueued, promptFields, queuedItems, type PendingInput } from './queue.ts'
 
 export type Turn = {
   startedAt: number
@@ -469,8 +469,8 @@ function applyOpencode({ draft, event, prefs, emit }: Context & { event: V2Event
     if (parentID === draft.sessionId) draft.commandPending = null
     return
   }
-  // A new user message dismisses the agent's pending buttons and upload requests.
-  if (event.type === 'session.inbox.enqueued' && event.data.item.type === 'user') {
+  // A new user message dismisses the agent's pending buttons and upload requests. A note does not answer them.
+  if (event.type === 'session.inbox.enqueued' && event.data.item.type === 'user' && !isNote(event.data.item.payload.metadata)) {
     dismissAgentPrompts({ draft, emit, ids: draft.agentUi.filter((prompt) => prompt.sessionId === event.data.sessionID).map((prompt) => prompt.id) })
   }
   const sessionId = eventSessionId(event)

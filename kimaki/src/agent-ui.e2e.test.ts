@@ -60,6 +60,9 @@ test('agent shim shows buttons after text and a click resumes the real session',
   const started = shell(bot, { threadId, sessionId, command: 'printf synthetic' })
   if (started instanceof Error) throw started
   await waitFor({ label: 'synthetic shell output', check: async () => (await twin.discord.thread(threadId).text()).includes('```\nsynthetic\n```') })
+  // A `--notify-only` note is no answer: the buttons stay.
+  const noted = await send(bot, { threadId, prompt: 'button note', notifyOnly: true })
+  if (noted instanceof Error) throw noted
   await twin.discord.thread(threadId).user(TEST_USER_ID).clickButton({ messageId: shown.message.id, customId: shown.button.custom_id })
   await waitForFooter({ discord: twin.discord, threadId, count: 2 })
   expect(await twin.discord.thread(threadId).text()).toMatchInlineSnapshot(`
@@ -77,7 +80,7 @@ test('agent shim shows buttons after text and a click resumes the real session',
     \`\`\`
     synthetic
     \`\`\`
-
+    -# » **CLI note:** button note
     Proceed accepted.
     -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)

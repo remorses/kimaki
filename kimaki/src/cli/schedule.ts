@@ -31,7 +31,7 @@ export function registerSendCommand(cli: Goke) {
     .option('--base-branch <ref>', 'Starting ref for --worktree (default: project HEAD)')
     .option('--parent-session <id>', 'Record the parent session in session metadata')
     .option('--permission <rule>', wrapJsonSchema<string[]>({ type: 'array', items: { type: 'string' }, description: 'Repeatable: tool[:pattern]:allow|deny|ask' }))
-    .option('--notify-only', 'Post a notification thread without a model turn')
+    .option('--notify-only', 'No model run. With --channel: post a notification thread. With --thread/--session: add the prompt to the session as a note the next run reads')
     .option('--wait [seconds]', 'Wait until idle or input is needed (at most this many seconds, default 1 day), then print the session')
     .option('--send-at <when>', 'Schedule: UTC ISO date ending in Z, or cron expression (UTC)')
     .option('--pre-run <command>', 'Scheduled only: run first in the project. Exit 0 starts, stdout is appended')
@@ -40,6 +40,7 @@ export function registerSendCommand(cli: Goke) {
       const wait = options.wait === undefined ? undefined : options.wait === '' ? DEFAULT_WAIT_SECONDS : Number(options.wait)
       if (wait !== undefined && !(Number.isFinite(wait) && wait > 0 && wait <= DEFAULT_WAIT_SECONDS)) fail(new Error('--wait takes a positive number of seconds, at most 86400'))
       if (wait !== undefined && options.sendAt) fail(new Error('--wait cannot be used with --send-at: the routine runs later'))
+      if (wait !== undefined && options.notifyOnly) fail(new Error('--wait cannot be used with --notify-only: no model run starts'))
       if (options.thread !== undefined && options.session !== undefined) fail(new Error('Use exactly one of --channel, --thread, --session, --project'))
       const continued = options.thread ?? options.session
       const target = continued === undefined ? {} : parseTarget(continued)

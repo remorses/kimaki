@@ -280,7 +280,7 @@ test('CLI help documents the supported P7 commands', async () => {
         --base-branch <ref>             Starting ref for --worktree (default: project HEAD)
         --parent-session <id>           Record the parent session in session metadata
         --permission <rule>             Repeatable: tool[:pattern]:allow|deny|ask
-        --notify-only                   Post a notification thread without a model turn
+        --notify-only                   No model run. With --channel: post a notification thread. With --thread/--session: add the prompt to the session as a note the next run reads
         --wait [seconds]                Wait until idle or input is needed (at most this many seconds, default 1 day), then print the session
         --send-at <when>                Schedule: UTC ISO date ending in Z, or cron expression (UTC)
         --pre-run <command>             Scheduled only: run first in the project. Exit 0 starts, stdout is appended
@@ -524,6 +524,30 @@ test('send settings reach native session creation; notifications create no sessi
   `)
   expect(notice.sessionId).toBe(null)
   expect(bot.store.getState().roots[notice.threadId]).toBeUndefined()
+
+  // A note to an idle session: shown in the thread, no run; the next run reads it.
+  const before = server.model.requests.length
+  const note = JSON.parse((await cli(['send', '--thread', ids.threadId, '-p', 'Note: the doc moved', '--notify-only'])).stdout) as { sessionId: string }
+  const client = await server.client()
+  expect((await client.session.inbox.list({ sessionID: ids.sessionId })).map((item) => item.type === 'user' && item.payload.text)).toEqual(['Note: the doc moved'])
+  expect(note.sessionId).toBe(ids.sessionId)
+  expect(server.model.requests.length).toBe(before)
+  // Queued behind only notes, the prompt runs with them: one model request, not a turn for the note alone.
+  await cli(['send', '--thread', ids.threadId, '-p', 'After the note. queue'])
+  await waitForFooter({ discord: twin.discord, threadId: ids.threadId, count: 2 })
+  expect(server.model.requests.length).toBe(before + 1)
+  expect(await twin.discord.thread(ids.threadId).text()).toMatchInlineSnapshot(`
+    "--- from: assistant (TestBot)
+    -# » **CLI:** Send settings
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    ok
+    -# *subfolder ⋅ main ⋅ Ns ⋅ deterministic-v2 ⋅ build*
+    -# » **CLI note:** Note: the doc moved
+    -# » **CLI:** After the note
+    ok
+    -# *subfolder ⋅ main ⋅ Ns ⋅ deterministic-v2 ⋅ build*"
+  `)
+  expect(server.model.requests.at(-1)?.raw).toContain('Note: the doc moved')
 })
 
 test('status reports the running bot, logs prints and follows the log file', async () => {

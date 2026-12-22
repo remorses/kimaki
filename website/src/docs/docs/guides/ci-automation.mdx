@@ -88,6 +88,12 @@ These need a running bot on the **same machine**, so they do not work from CI:
 
 Use `--notify-only` for notifications that do not need an immediate AI response (for example subscription events). Reply in the thread later to start a session with the notification as context.
 
+With `--thread`, `--notify-only` adds the prompt to that thread's session as a note: it shows in the thread, starts no model run, and the session reads it at its next run.
+
+```bash
+kimaki send --thread <thread-id> --prompt 'Deploy finished: https://example.com/run/42' --notify-only
+```
+
 ## Example: GitHub Actions on new issues
 
 This workflow starts a Kimaki session whenever a new issue is opened:

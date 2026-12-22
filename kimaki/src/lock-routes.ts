@@ -110,6 +110,7 @@ function checkSend(input: SendFields, ctx: z.RefinementCtx) {
     return fail('--worktree requires a new session; do not combine it with --cwd, --thread, --session or --notify-only')
   }
   if (input.baseBranch !== undefined && input.worktree === undefined) return fail('--base-branch requires --worktree')
+  if (input.notifyOnly && (input.model !== undefined || input.variant !== undefined)) return fail('--model and --variant need a model run; --notify-only starts none')
   const targets = [input.channelId, input.threadId, input.sessionId, input.project].filter((value) => value !== undefined)
   if (targets.length !== 1) return fail('Use exactly one of --channel, --thread, --session, --project')
 }
@@ -395,12 +396,15 @@ export const lockRoutes = {
       const busy = finishing || coordinatorBusy(bot, sessionId)
       const running = finishing || sessionRunning(bot, sessionId)
       const expiring = questionExpiringFor(bot, sessionId)
-      if (running) return { busy, sleeping, expiring, running, warmingMs }
+      // Notes wait in the root inbox: a compaction would wake a run that answers them first.
+      const view = channelId ? bot.store.getState().threads[channelId] : undefined
+      const notes = view?.sessionId === sessionId && view.inbox.some((item) => item.note)
+      if (running) return { busy, sleeping, expiring, running, notes, warmingMs }
       // After the note is handed off, OpenCode reports the wake as active before the
       // bot gets execution.started. Check after reading `finishing` to cover that gap.
       const active = await oc(bot, 'session.active', (client) => client.session.active({ signal }))
       if (active instanceof Error) return active
-      return { busy, sleeping, expiring, running: Object.hasOwn(active, sessionId), warmingMs }
+      return { busy, sleeping, expiring, running: Object.hasOwn(active, sessionId), notes, warmingMs }
     },
   }),
   restart: route({

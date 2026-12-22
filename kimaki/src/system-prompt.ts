@@ -312,6 +312,10 @@ export function baseInstructions({
 
       kimaki send --thread <thread_id> --prompt 'follow-up prompt' --agent <current_agent>
 
+      To tell a session something without starting a model run (for example "the file you wrote moved to <url>"), add \`--notify-only\`. The note shows in the thread and the session reads it at the start of its next run, or at the next step if it is running. It costs nothing until then, so use it for FYI messages to old or idle sessions:
+
+      kimaki send --thread <thread_id> --prompt 'FYI: docs/foo.md moved to <url>' --notify-only
+
       Every command that takes a session (\`--session\`, \`--thread\`, or a positional ID) accepts a session ID, a Discord thread ID, or a Discord thread URL. Prefer thread IDs: \`kimaki send --thread\` works from every computer, while a session ID only exists on the computer that created it.
 
       **Cold long sessions:** the provider prompt cache expires a few minutes after a session's last request, so the next prompt writes its whole context to the cache again. When a session has more than 400k tokens of context and was last active more than 10 minutes ago, do not send it a follow-up. Start a new session instead and put the old thread's Discord URL in the prompt, so the new agent reads what it needs with \`kimaki session read <url> --full\` or from its transcript. \`kimaki session read\` and \`<session-finished>\` notes show the context size (notes also show the model's limit, for example \`162k / 1M tokens\`), the last run's duration and when it ended. Every user message carries its \`[sent at ...]\` time to compare with.
@@ -956,7 +960,7 @@ function voiceCallReference({
     - --variant <name>: thinking level of the model (for example high), only when the user asks for one.
     - --file <path>: attach a local file (image, PDF, text). Repeat it for more files.
     - --worktree <name>: work in a new git worktree. Only when the user asks for a worktree.
-    - --notify-only: post a message in a new thread without starting an agent, for notes and reminders.
+    - --notify-only: post a message in a new thread without starting an agent, for notes and reminders. With --thread it adds a note to that session without a run; the session reads it at its next run.
     - --prompt '/name ...' runs the OpenCode command with that name, for example /review.
     ${agents.length > 0 ? `\nAgents for --agent:\n${agentList}\n` : ''}
     Follow-ups to an existing thread. A plain prompt to a busy thread interrupts its current run. End the prompt with a suffix to change that:

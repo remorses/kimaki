@@ -110,6 +110,7 @@ export async function prompt(
     id = promptIdForMessage(messageId),
     echo,
     sender,
+    resume,
   }: {
     sessionId: string
     threadId: string
@@ -119,6 +120,8 @@ export async function prompt(
     // The Discord message (or interaction) this prompt came from.
     messageId: string
     delivery: 'steer' | 'queue'
+    // false: stored in the inbox without starting a run; the next run takes it.
+    resume?: boolean
     files?: readonly PromptFile[]
     // Skill IDs attached to the prompt (`/<skill>-skill`).
     skills?: readonly string[]
@@ -142,7 +145,8 @@ export async function prompt(
       files: attached,
       ...(skills.length > 0 && { skills: skills.map((skill) => ({ id: skill })) }),
       delivery,
-      metadata: { discord: { ...discord, ...(echo && { echo }) }, ...(sender && { sender }) },
+      ...(resume === false && { resume }),
+      metadata: { discord: { ...discord, ...(echo && { echo }) }, ...(sender && { sender }), ...(resume === false && { note: true }) },
     }),
   )
   if (result instanceof Error) return result
@@ -395,7 +399,7 @@ export async function runInSession(
     case 'queue':
       // A queued voice message does not switch the agent: that would change the running turn.
       if (route.agent) logger.log(`ignoring agent ${route.agent} of a queued message`)
-      return prompt(bot, { ...base, text: route.text, delivery: 'queue' })
+      return prompt(bot, { ...base, text: route.text, delivery: onlyNotesPending(bot, threadId) ? 'steer' : 'queue' })
     case 'steer': {
       const agent = route.agent
       if (agent) {
@@ -405,6 +409,13 @@ export async function runInSession(
       return steer(bot, { ...base, text: route.text })
     }
   }
+}
+
+// Idle with only notes waiting: a queued prompt would wake a run that answers the notes alone
+// first (OpenCode promotes steers before the queue head). As a steer it runs with them.
+function onlyNotesPending(bot: Bot, threadId: string): boolean {
+  const view = bot.store.getState().threads[threadId]
+  return !!view && !isBusy(view) && view.inbox.length > 0 && view.inbox.every((item) => item.note)
 }
 
 // One entry point for thread input of every source (spec 9.4).
@@ -673,6 +684,19 @@ export async function send(
     if (thread.isThread() && userIds.length > 0) {
       const followed = await addFollowers(bot, { sessionId, userIds })
       if (followed instanceof Error) logger.warn(`followers of ${sessionId}`, followed)
+    }
+    // A note: shown in the thread and stored in the inbox without a run (`resume: false`).
+    // steer, not queue: the next run takes it at its start, a running one at its next step.
+    if (input.notifyOnly) {
+      if (btw) return new ConfigError({ reason: '--notify-only adds a note to the main session of a thread, not to a btw' })
+      logPrompt({ route: { kind: 'steer', text: input.prompt }, author, target: `note in ${thread.id}` })
+      const echo = shownIn ? undefined : formatEcho({ username: `${author.username} note`, text: input.prompt })
+      const noted = await prompt(bot, {
+        sessionId, threadId: thread.id, threadName: thread.name, text: input.prompt, author, messageId,
+        delivery: 'steer', resume: false, files: input.files, echo, sender,
+      })
+      if (noted instanceof Error) return noted
+      return { threadId, sessionId, noted: true }
     }
     const flags = modelFlags(input)
     if (flags instanceof Error) return flags

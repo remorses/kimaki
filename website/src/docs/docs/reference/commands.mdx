@@ -189,7 +189,7 @@ kimaki send --channel <channel-id> --prompt 'daily report' --send-at '0 9 * * 1-
 | `--base-branch <ref>`      | Starting ref for --worktree (default: project HEAD)                         |
 | `--parent-session <id>`    | Record the parent session in session metadata                               |
 | `--permission <rule>`      | Repeatable: tool[:pattern]:allow\|deny\|ask                                 |
-| `--notify-only`            | Post a notification thread without a model turn                             |
+| `--notify-only`            | No model run. With `--channel`: a notification thread. With `--thread`/`--session`: a note the session reads at its next run |
 | `--wait`                   | Wait until idle or input is needed, then print the session                  |
 | `--send-at <when>`         | Schedule: UTC ISO date ending in Z, or cron expression (UTC)                |
 | `--pre-run <command>`      | Scheduled only: run first in the project. Exit 0 starts, stdout is appended |
