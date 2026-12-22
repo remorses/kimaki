@@ -15,10 +15,12 @@
 //                                      after the last real request)?
 //                                     └─▶ OpenCode's own `warming` still on ─▶ wait for its end
 //                                     └─▶ no ─▶ end
-//   end, session idle, big context ─▶ compact while the cache still holds
+//   end, coordinator idle, over 100k ─▶ compact while the cache still holds
 //
-// Big: 100k tokens for a coordinator, 500k for any other session. The next prompt
-// then writes a summary to the cache instead of the whole history.
+// The next prompt then writes a summary to the cache instead of the whole history.
+// Other sessions are left to OpenCode's automatic compaction: it caps Claude windows
+// at 432k (provider/claude-context-caps.ts), so they compact near 367k anyway, and
+// a worker thread is often never resumed, so an idle summary would be wasted.
 //
 // Only the bot knows the threads of a channel, the sleeps, run state and the
 // OpenCode config: it answers `session.warmup` on its lock port. The warmup is also in plugin storage, so a
@@ -72,10 +74,8 @@ const WARM_INTERVAL_MS = 4 * 60_000
 const WARM_PROMPT = 'This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK'
 // A stuck worker must not keep the coordinator warm forever.
 const WARM_MAX_MS = 90 * 60_000
-// A small history is cheap to keep: compacting it only loses detail. Tokens, not a
-// share of the window: a coordinator at 190k never reached 20% of a 1M window.
-// A coordinator lives for weeks, so it compacts earlier.
-const COMPACT_TOKENS = 500_000
+// A small history is cheap to keep: compacting it only loses detail. A coordinator
+// lives for weeks, so it compacts far below OpenCode's automatic compaction.
 const COORDINATOR_COMPACT_TOKENS = 100_000
 // Missed while no plugin ran (OpenCode was down): the cache may be cold.
 const STALE_MS = 60_000
@@ -166,11 +166,11 @@ export async function registerWarmup(ctx: Plugin.Context): Promise<() => void> {
     return found
   }
 
-  async function worthCompacting({ sessionID, coordinator }: { sessionID: string; coordinator: boolean }): Promise<boolean> {
+  async function worthCompacting(sessionID: string): Promise<boolean> {
     const messages = await ctx.session.context({ sessionID })
     const last = messages.findLast((message) => message.type === 'assistant' && message.tokens)
     const tokens = last?.type === 'assistant' && last.tokens ? last.tokens.input + last.tokens.output + last.tokens.reasoning + last.tokens.cache.read + last.tokens.cache.write : 0
-    return tokens >= (coordinator ? COORDINATOR_COMPACT_TOKENS : COMPACT_TOKENS)
+    return tokens >= COORDINATOR_COMPACT_TOKENS
   }
 
   function save(sessionID: string, warmup: Warmup) {
@@ -207,23 +207,26 @@ export async function registerWarmup(ctx: Plugin.Context): Promise<() => void> {
       await ctx.session.generate({ sessionID, prompt: WARM_PROMPT })
       return
     }
-    // A running session (a long tool call or answer, a question) is not idle: check again soon,
-    // so a run that ends without another request still compacts.
-    if (state?.running && Date.now() < warmup.last + found.maxMs) {
-      arm({ sessionID, found, at: Date.now() + Math.min(found.intervalMs, RUNNING_RECHECK_MS) })
-      return
-    }
-    // OpenCode's own warming keeps the cache until then. Its keep-alives move `last` and the check.
-    const warmingEnd = state?.warmingMs ? warmup.active + state.warmingMs : 0
-    if (Date.now() < warmingEnd) {
-      arm({ sessionID, found, at: warmingEnd })
-      return
+    // Only a coordinator compacts when idle, so only its checks wait for that.
+    if (found.coordinator) {
+      // A running session (a long tool call or answer, a question) is not idle: check again soon,
+      // so a run that ends without another request still compacts.
+      if (state?.running && Date.now() < warmup.last + found.maxMs) {
+        arm({ sessionID, found, at: Date.now() + Math.min(found.intervalMs, RUNNING_RECHECK_MS) })
+        return
+      }
+      // OpenCode's own warming keeps the cache until then. Its keep-alives move `last` and the check.
+      const warmingEnd = state?.warmingMs ? warmup.active + state.warmingMs : 0
+      if (Date.now() < warmingEnd) {
+        arm({ sessionID, found, at: warmingEnd })
+        return
+      }
     }
     warmups.delete(sessionID)
     await ctx.storage.remove(STORAGE_PREFIX + sessionID).catch(() => undefined)
     // Unknown state (bot stopped) or a run past the cap: never compact blindly.
-    if (!state || state.running || state.notes) return
-    if (await worthCompacting({ sessionID, coordinator: found.coordinator })) await ctx.session.compact({ sessionID, delivery: 'queue' })
+    if (!found.coordinator || !state || state.running || state.notes) return
+    if (await worthCompacting(sessionID)) await ctx.session.compact({ sessionID, delivery: 'queue' })
   }
 
   async function touch(sessionID: string, real: boolean) {

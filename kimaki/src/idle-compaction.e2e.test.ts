@@ -1,10 +1,8 @@
-// Idle compaction of thread sessions (plugin/coordinator.ts) with OpenCode's own
-// `warming` on: a session over 500k tokens is compacted only when that warming ends,
-// a smaller one never.
+// Idle compaction of a coordinator (plugin/coordinator.ts) with OpenCode's own
+// `warming` on: it is compacted only when that warming ends, and only after its run ends.
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import type { DeterministicMatcher } from 'opencode-deterministic-provider'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 
@@ -54,7 +52,6 @@ beforeAll(async () => {
         // OpenCode rejects a summary without the template headings.
         { id: 'compaction-summary', priority: 900, when: { latestUserTextIncludes: 'You MUST use this format for your response' }, then: { parts: textParts('## Objective\n- Keep working') } },
         reply({ marker: 'big-marker', tokens: 600_000 }),
-        reply({ marker: 'small-marker', tokens: 120_000 }),
         // Answers after the warming ends (2s): the checks before see a running session.
         reply({ marker: 'slow-marker', tokens: 600_000, delayMs: 2_500 }),
       ],
@@ -63,7 +60,7 @@ beforeAll(async () => {
   ])
   await seedProjectChannel({ dataDir, channelId: twin.channelId, guildId: twin.discord.guildId, directory: server.projectDirectory })
   await warmUp({ server })
-  bot = await startTestBot({ dataDir, twin, server, warmupTimers: { intervalMs: 400, maxMs: 60_000 } })
+  bot = await startTestBot({ dataDir, twin, server, coordinator: true, warmupTimers: { intervalMs: 400, maxMs: 60_000 } })
 }, 60_000)
 
 afterAll(async () => {
@@ -86,47 +83,47 @@ async function compactions(sessionId: string): Promise<number> {
   return messages.data.filter((message) => message.type === 'compaction').length
 }
 
-async function startThread(content: string) {
+// A user message in the coordinator channel; `turn` counts the footers so far.
+async function coordinatorTurn({ content, turn }: { content: string; turn: number }) {
   const { discord, channelId } = twin
-  const before = new Set((await discord.channel(channelId).getThreads()).map((thread) => thread.id))
   await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content })
-  const thread = await discord.channel(channelId).waitForThread({ timeout: 8_000, predicate: (found) => !before.has(found.id) })
-  await waitForFooter({ discord, threadId: thread.id })
-  return { threadId: thread.id, sessionId: bot.store.getState().roots[thread.id]! }
+  await waitForFooter({ discord, threadId: channelId, count: turn })
+  return bot.store.getState().roots[channelId]!
 }
 
-test('a big idle session is compacted when OpenCode warming ends, a small one never', async () => {
-  const small = await startThread('Hello small-marker')
-  const big = await startThread('Hello big-marker')
-  await waitFor({ label: 'compaction of the big session', check: async () => (await compactions(big.sessionId)) === 1 || null })
+test('an idle coordinator is compacted when OpenCode warming ends', async () => {
+  const sessionId = await coordinatorTurn({ content: 'Hello big-marker', turn: 1 })
+  await waitFor({ label: 'compaction of the coordinator', check: async () => (await compactions(sessionId)) === 1 || null })
   // OpenCode warmed it every 0.5s for 2s: Kimaki waited instead of compacting after 0.4s.
-  const warmedBefore = keepAlives(big.sessionId)
+  const warmedBefore = keepAlives(sessionId)
 
-  expect(await twin.discord.thread(big.threadId).text()).toMatchInlineSnapshot(`
+  expect(await twin.discord.channel(twin.channelId).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
     Hello big-marker
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    -# Coordinator mode is on: this channel is one session that starts and manages project threads for you. Use /new-session for a thread without it. Turn it off with /toggle-coordinator or start kimaki with \`--coordinator false\`.
     Done.
     -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(warmedBefore).toBeGreaterThanOrEqual(2)
-  // The small session's warming ended first: its check may still run, so poll briefly.
-  for (let i = 0; i < 10; i++) {
-    expect(await compactions(small.sessionId)).toBe(0)
-    await sleep(20)
-  }
 })
 
-test('a big session whose last answer outlasts the checks is compacted once it ends', async () => {
-  const slow = await startThread('Hello slow-marker')
-  await waitFor({ label: 'compaction after the slow answer', check: async () => (await compactions(slow.sessionId)) === 1 || null })
+test('a coordinator whose last answer outlasts the checks is compacted once it ends', async () => {
+  const sessionId = await coordinatorTurn({ content: 'Hello slow-marker', turn: 2 })
+  await waitFor({ label: 'compaction after the slow answer', check: async () => (await compactions(sessionId)) === 2 || null })
 
-  expect(await twin.discord.thread(slow.threadId).text()).toMatchInlineSnapshot(`
+  expect(await twin.discord.channel(twin.channelId).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)
-    Hello slow-marker
+    Hello big-marker
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    -# Coordinator mode is on: this channel is one session that starts and manages project threads for you. Use /new-session for a thread without it. Turn it off with /toggle-coordinator or start kimaki with \`--coordinator false\`.
+    Done.
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    --- from: user (tommy)
+    Hello slow-marker
+    --- from: assistant (TestBot)
     Done.
     -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)

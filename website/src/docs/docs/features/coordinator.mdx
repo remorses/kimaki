@@ -61,9 +61,9 @@ Turning coordinator mode off keeps the coordinator session. Turn it on again and
 
 While the coordinator or one of its threads runs, Kimaki keeps the coordinator's **prompt cache** warm with a small keep-alive request every 4 minutes, for at most 1.5 hours after its last turn. A finished worker then wakes it with a cheap cache read instead of a full cache write. You do not need OpenCode's global `warming` config for this.
 
-When the channel goes idle, a coordinator with more than 100k tokens of context is compacted while its cache is still warm, so the next message starts from a short summary.
+When the channel goes idle, a coordinator with more than **100k tokens** of context is compacted while its cache is still warm, so the next message starts from a short summary. When you turn on OpenCode's `warming` config, Kimaki waits until that warming ends instead (its `duration`, 30 minutes by default). A coordinator that still runs, for example inside a long tool call, is never compacted.
 
-Any other Kimaki session, a worker thread included, gets the same treatment once it passes **500k tokens**: about 4 minutes after its last request, just before Anthropic's 5-minute cache expires. When you turn on OpenCode's `warming` config, Kimaki waits until that warming ends instead (its `duration`, 30 minutes by default). A session that still runs, for example inside a long tool call, is never compacted.
+Worker threads and other sessions use OpenCode's automatic compaction. OpenCode caps the context of Claude models at 432k tokens, so they compact near 367k.
 
 ## Reading what a session did
 
