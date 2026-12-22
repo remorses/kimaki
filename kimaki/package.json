@@ -21,8 +21,10 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.7.0",
+    "@discordjs/collection": "^2.1.1",
     "@discordjs/core": "2.5.0",
     "@discordjs/voice": "^0.19.2",
+    "@discordjs/ws": "^1.2.3",
     "@libsql/client": "^0.17.2",
     "@opencode/client": "2.5.0",
     "@opencode/plugin": "2.5.0",

@@ -15,6 +15,7 @@ import { openDb } from './db.ts'
 import { createEffectsRunner } from './effects.ts'
 import { DiscordError } from './errors.ts'
 import { createEventLoop, type RunEnded } from './event-loop.ts'
+import { GatewayShardingStrategy } from './gateway-shard.ts'
 import { createIngress } from './ingress.ts'
 import { runLockRoute } from './lock-routes.ts'
 import { installShim, type LockServer } from './lock-server.ts'
@@ -116,6 +117,7 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
   const discord = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates],
     partials: [Partials.Channel, Partials.Message, Partials.User, Partials.ThreadMember],
+    ws: { buildStrategy: (manager) => new GatewayShardingStrategy(manager) },
     rest: {
       // discord.js retries a 429 until it passes. Command creates fail fast instead
       // (slash-commands.ts retries later): a full daily create budget would block them for hours.

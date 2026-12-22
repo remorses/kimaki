@@ -388,12 +388,18 @@ importers:
       '@clack/prompts':
         specifier: ^1.7.0
         version: 1.7.0
+      '@discordjs/collection':
+        specifier: ^2.1.1
+        version: 2.1.1
       '@discordjs/core':
         specifier: 2.5.0
         version: 2.5.0
       '@discordjs/voice':
         specifier: ^0.19.2
         version: 0.19.2(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(opusscript@0.0.8)
+      '@discordjs/ws':
+        specifier: ^1.2.3
+        version: 1.2.3
       '@libsql/client':
         specifier: ^0.17.2
         version: 0.17.4
