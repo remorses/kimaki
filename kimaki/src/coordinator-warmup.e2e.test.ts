@@ -138,7 +138,7 @@ test('the coordinator stays warm while its worker runs, then compacts', async ()
     -# Coordinator mode is on: this channel is one session that starts and manages project threads for you. Use /new-session for a thread without it. Turn it off with /toggle-coordinator or start kimaki with \`--coordinator false\`.
     -# ┣ shell _Start the worker_
     The worker finished.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const messages = await client.message.list({ sessionID: root, order: 'asc', limit: 30 })
   // No compaction before the wake: the channel was busy.
@@ -182,7 +182,7 @@ test('a stuck worker stops the warmup at the cap', async () => {
     -# » **CLI:** stuckjob-marker run
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Stuck job done.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(workerMessagesAtCap.some(isFooter)).toBe(false)
   expect(atCap - before).toBeGreaterThan(0)

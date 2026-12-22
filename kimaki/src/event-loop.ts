@@ -446,7 +446,7 @@ export function createEventLoop({
       })
       // Same synchronous turn as the routing change: no live event can come first.
       for (const event of first) deliver(threadId, event)
-      // Before the first prompt, so its footer can show the context percent.
+      // Before the first prompt, so a compaction line can show the context percent.
       await loadModels(directory)
     },
 

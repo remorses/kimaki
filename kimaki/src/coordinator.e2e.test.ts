@@ -213,13 +213,13 @@ test('channel messages go to one session that replies in the channel', async () 
     -# Coordinator mode is on: this channel is one session that starts and manages project threads for you. Use /new-session for a thread without it. Turn it off with /toggle-coordinator or start kimaki with \`--coordinator false\`.
     [reply to tommy: Say hi hello-marker]
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     Again hello-marker once-marker
     --- from: assistant (TestBot)
     [reply to tommy: Again hello-marker once-marker]
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(await discord.channel(channelId).getThreads()).toHaveLength(0)
   // The role text reaches the model once per request, also when the plugin checks the request.
@@ -257,26 +257,26 @@ test('a worker started with --parent-session gets a thread and wakes the coordin
     -# Coordinator mode is on: this channel is one session that starts and manages project threads for you. Use /new-session for a thread without it. Turn it off with /toggle-coordinator or start kimaki with \`--coordinator false\`.
     [reply to tommy: Say hi hello-marker]
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     Again hello-marker once-marker
     --- from: assistant (TestBot)
     [reply to tommy: Again hello-marker once-marker]
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     Fix it delegate-marker
     --- from: assistant (TestBot)
     -# ┣ shell _Start the worker thread_
     The worker finished the job.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(await discord.thread(thread.id).text({ showReplies: true })).toMatchInlineSnapshot(`
     "--- from: assistant (TestBot)
     -# » **CLI:** worker-marker do the job
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Job done in the worker.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(thread.name).toBe('Worker task')
   const workerRoles = await roleTexts(bot.store.getState().roots[thread.id]!)
@@ -308,9 +308,9 @@ test('a fork of a worker sent with --parent-session wakes the coordinator when d
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('The worker finished the job.'))).toMatchInlineSnapshot(`
     "The worker finished the job.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     The fork finished the job.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const fork = await (await server.client()).session.get({ sessionID: forked.sessionId! })
   expect(Reflect.get(Object(fork.metadata?.['kimaki']), 'parentSessionId')).toBe(root)
@@ -329,9 +329,9 @@ test('session read lists the Discord URL of a file a worker uploaded; its note d
 
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('-# *main', text.lastIndexOf('-# *main') - 1))).toMatchInlineSnapshot(`
-    "-# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    "-# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     Here is the screenshot.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const client = await server.client()
   const messages = await client.message.list({ sessionID: root, order: 'desc', limit: 10 })
@@ -388,7 +388,7 @@ test('a worker the user follows (--user): its answer comes with <shown-to-user> 
     -# » **CLI:** followed-job-marker review it
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Followed job done.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(await silentNote(started.threadId)).toMatchInlineSnapshot(`
     "<session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Followed task" context="N tokens" duration="Ns" ended="T" prompt="yours" wake="false">
@@ -482,13 +482,13 @@ test('a run the user prompts in a worker thread: a silent prompt note, then a si
   await waitForFooter({ discord, threadId: channelId, count: before + 1 })
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('-# *main', text.lastIndexOf('-# *main') - 1))).toMatchInlineSnapshot(`
-    "-# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    "-# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     Quick check followed-wait-marker
     --- from: assistant (TestBot)
     -# ┣ shell _Run a followed worker and wait_
     The follow-up finished.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -502,9 +502,9 @@ test('a worker run that fails wakes the coordinator, even when the user prompted
   await waitForFooter({ discord, threadId: channelId, count: before + 1 })
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('-# *main', text.lastIndexOf('-# *main') - 1))).toMatchInlineSnapshot(`
-    "-# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    "-# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     The worker failed, continuing it.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const client = await server.client()
   const messages = await client.message.list({ sessionID: root, order: 'desc', limit: 20 })
@@ -555,7 +555,7 @@ test('a worker that outlives a bounded --wait wakes the coordinator with a note'
     --- from: assistant (TestBot)
     -# ┣ shell _Start the worker, wait briefly_
     The bounded job finished.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(server.model.requests.some((request) => request.raw.includes('is still running after 0.1s'))).toBe(true)
 })
@@ -591,9 +591,9 @@ test('a user message interrupts a running kimaki send: the coordinator still kno
     One more thing hello-marker late-marker
     --- from: assistant (TestBot)
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     The slow job finished.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const request = server.model.requests.findLast((item) => item.latestUserText.includes('late-marker'))
   // Native interrupted shell errors also keep partial stdout. Count the complete start note, not every ID in the request.
@@ -655,7 +655,7 @@ test('another thread of the channel adds a silent short note; the coordinator re
     What happened? recap-marker
     --- from: assistant (TestBot)
     A side thread finished meanwhile.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -728,12 +728,12 @@ test('a changed role text reaches an existing coordinator: every request of a <s
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('Role wake done.'))).toMatchInlineSnapshot(`
     "Role wake done.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     After the update hello-marker
     --- from: assistant (TestBot)
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   // Both steps of the wake run: the current role text once, at the same place, so the second step reads the first from the cache.
   const wake = server.model.requests.filter((item) => item.latestUserText.startsWith('<session-finished') && item.latestUserText.includes('role-job-answer'))
@@ -763,12 +763,12 @@ test('a queued prompt after a role change carries the role text in its own turn,
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('Woke on the stale role text.'))).toMatchInlineSnapshot(`
     "Woke on the stale role text.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     Queued queued-role-marker. queue
     --- from: assistant (TestBot)
     Queued answer.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const queued = server.model.requests.slice(requests)
   expect(queued.map((item) => item.latestUserText.split('\n')[0])).toEqual(['Queued queued-role-marker'])
@@ -795,9 +795,9 @@ test('the coordinator shows typing while a worker runs in the background', async
 
   const text = await discord.channel(channelId).text()
   expect(text.slice(text.lastIndexOf('-# *main', text.lastIndexOf('-# *main') - 1))).toMatchInlineSnapshot(`
-    "-# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    "-# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     The slow job finished.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(workerAtTyping).not.toContain('-# *main')
 })
@@ -837,17 +837,17 @@ test('KIMAKI.md reaches every Kimaki session, KIMAKI_COORDINATOR.md only the coo
       Custom one hello-marker
       --- from: assistant (TestBot)
       Hello from the coordinator.
-      -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+      -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
       --- from: user (tommy)
       Custom two hello-marker
       --- from: assistant (TestBot)
       Hello from the coordinator.
-      -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+      -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
       --- from: user (tommy)
       Custom three hello-marker
       --- from: assistant (TestBot)
       Hello from the coordinator.
-      -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+      -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
     `)
     // Once per request, also when the plugin checks the request.
     expect(first.split('user-file-v1').length).toBe(2)
@@ -930,7 +930,7 @@ test('/toggle-coordinator turns coordinator mode off and on per channel; the cho
     Mode on hello-marker
     --- from: assistant (TestBot)
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -958,6 +958,6 @@ test('the coordinator survives a bot restart; /reset-coordinator starts a fresh 
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# Coordinator mode is on: this channel is one session that starts and manages project threads for you. Use /new-session for a thread without it. Turn it off with /toggle-coordinator or start kimaki with \`--coordinator false\`.
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })

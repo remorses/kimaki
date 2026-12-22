@@ -318,11 +318,11 @@ describe('messages and reactions', () => {
   test('quoted footers normalize duration and context without changing raw messages', async () => {
     const guild = client.guilds.cache.first()!
     const channel = await guild.channels.create({ name: 'quoted-footers', type: ChannelType.GuildText })
-    const content = '> *project ⋅ main ⋅ 2m 30s ⋅ 71% ⋅ model*'
+    const content = '> *project ⋅ main ⋅ 2m 30s ⋅ 410k tok ⋅ model*'
     await channel.send(content)
     expect(await discord.channel(channel.id).text()).toMatchInlineSnapshot(`
       "--- from: assistant (TestBot)
-      > *project ⋅ main ⋅ Ns ⋅ N% ⋅ model*"
+      > *project ⋅ main ⋅ Ns ⋅ Nk tok ⋅ model*"
     `)
     expect(await discord.channel(channel.id).text({ deterministicFooters: false })).toContain(content)
   })

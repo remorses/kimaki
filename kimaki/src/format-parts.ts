@@ -147,12 +147,17 @@ export function formatAgentSwitched({ agent, previous }: { agent: string; previo
   return asSubtext(`Switched agent ${previous ? `from ${agentLabel(previous)} ` : ''}to ${agentLabel(agent)}`)
 }
 
-// The folder, branch and agent only show when they differ from the defaults.
-// `projectDirectory` / `defaultBranch` / `defaultAgent`: null when unknown, then they show.
 export function contextPercent({ tokens, limit }: { tokens: number; limit: number | null }): number | null {
   return tokens > 0 && limit !== null && limit > 0 ? Math.round((tokens / limit) * 100) : null
 }
 
+// Nearest 10k, at least 10k: `410k tok`.
+function formatContextTokens(tokens: number): string {
+  return `${Math.max(1, Math.round(tokens / 10_000)) * 10}k tok`
+}
+
+// The folder, branch and agent only show when they differ from the defaults.
+// `projectDirectory` / `defaultBranch` / `defaultAgent`: null when unknown, then they show.
 export function formatFooter({
   directory,
   projectDirectory,
@@ -160,7 +165,6 @@ export function formatFooter({
   defaultBranch,
   durationMs,
   contextTokens,
-  contextLimit,
   model,
   agent,
   defaultAgent,
@@ -173,7 +177,6 @@ export function formatFooter({
   defaultBranch: string | null
   durationMs: number
   contextTokens: number
-  contextLimit: number | null
   model: ModelRef | null
   agent: string | null
   defaultAgent: string | null
@@ -182,12 +185,11 @@ export function formatFooter({
 }): string {
   const inProject = projectDirectory !== null && path.resolve(directory) === path.resolve(projectDirectory)
   const variant = selectedVariant(model?.variant)
-  const percent = contextPercent({ tokens: contextTokens, limit: contextLimit })
   const parts = [
     inProject ? null : path.basename(directory),
     branch === defaultBranch ? null : branch,
     formatDuration(durationMs),
-    percent === null ? null : `${percent}%`,
+    contextTokens > 0 ? formatContextTokens(contextTokens) : null,
     model ? `${model.id}${variant ? `#${variant}` : ''}` : null,
     agent && agent.toLowerCase() !== defaultAgent?.toLowerCase() ? agent : null,
     backgroundShells ? `${backgroundShells} bg shell${backgroundShells === 1 ? '' : 's'}` : null,

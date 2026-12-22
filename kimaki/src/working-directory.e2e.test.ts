@@ -72,7 +72,7 @@ test('session cwd changes preserve the session and use the new location after re
     -# ┣ shell _Write to the current directory_
 
     Wrote cwd.txt.
-    -# *sub ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *sub ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect((await client.session.get({ sessionID: sent.sessionId })).location.directory).toBe(path.join(server.projectDirectory, 'sub'))
   expect(fs.readFileSync(path.join(server.projectDirectory, 'sub', 'cwd.txt'), 'utf8')).toBe('isolated')
@@ -109,7 +109,7 @@ test('native moves of a busy session update the live footer without aborting its
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Finished without interruption.
     -# Working directory changed to PROJECT/sub
-    -# *sub ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *sub ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     Working directory: \`PROJECT/sub\`"
   `)
   expect((await client.session.get({ sessionID: sent.sessionId })).location.directory).toBe(path.join(server.projectDirectory, 'sub'))
@@ -236,7 +236,7 @@ test('send worktree creates an isolated named checkout, while explicit cwd reuse
     -# ┣ shell _Write to the current directory_
 
     Wrote cwd.txt.
-    -# *isolated ⋅ opencode/kimaki-isolated ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *isolated ⋅ opencode/kimaki-isolated ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const client = await server.client()
   const info = await client.session.get({ sessionID: sent.sessionId })

@@ -74,7 +74,7 @@ test('agents loaded after startup get their slash commands', async () => {
     -# » **tommy:** Go late-marker
     -# *using deterministic-provider/deterministic-v2 ⋅ late*
     late reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ late*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ late*"
   `)
 })
 
@@ -95,7 +95,7 @@ test('the footer shows context usage without a preloaded model catalog', async (
       --- from: assistant (TestBot)
       -# *using deterministic-provider/deterministic-v2 ⋅ build*
       late reply
-      -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+      -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
     `)
   } finally {
     const result = await bot.eventLoop.onConnect({ client: await server.client(), reconnect: true, signal: AbortSignal.timeout(10_000) })

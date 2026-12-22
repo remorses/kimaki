@@ -1519,8 +1519,8 @@ export class ChannelScope {
    *   [typing]
    *
    * @param deterministicFooters - When true (default), replaces non-deterministic
-   *   values in footer lines (duration like "2m 30s" and context percentage like
-   *   "71%") with stable placeholders ("Ns" and "N%") so inline snapshots don't
+   *   values in footer lines (duration like "2m 30s" and context tokens like
+   *   "410k tok") with stable placeholders ("Ns" and "Nk tok") so inline snapshots don't
    *   break across runs. Footer lines are detected by starting with "*" and
    *   containing "⋅".
    * @param showTyping - When true, interleaves [typing] markers at the
@@ -1640,8 +1640,8 @@ export class ChannelScope {
       const visibleText = getMessageVisibleText(msg)
       if (visibleText) {
         let content = visibleText
-        // Footer lines look like: -# *project ⋅ main ⋅ <1s ⋅ 2% ⋅ model-name*
-        // Replace duration and percentage with stable placeholders.
+        // Footer lines look like: -# *project ⋅ main ⋅ <1s ⋅ 20k tok ⋅ model-name*
+        // Replace duration and context tokens with stable placeholders.
         const footerBody = content.startsWith('-# ')
           ? content.slice(3)
           : content.startsWith('> ')
@@ -1653,7 +1653,7 @@ export class ChannelScope {
             .replace(/\b\d+m\s+\d+s\b/g, 'Ns')
             .replace(/\b\d+s\b/g, 'Ns')
             .replace(/\b\d+m\b/g, 'Ns')
-            .replace(/\b\d+%/g, 'N%')
+            .replace(/\b\d+k tok\b/g, 'Nk tok')
         }
         lines.push(content)
       }

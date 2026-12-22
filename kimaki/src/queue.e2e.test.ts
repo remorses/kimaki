@@ -106,15 +106,15 @@ test('. queue waits for the run: ⏳ on the message while it waits, a reply to i
     Second queued-two. queue
     --- from: assistant (TestBot)
     slow-done
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     [reply to tommy: First queued-one. queue]
     -# Queued message sent
     queued one ok
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     [reply to tommy: Second queued-two. queue]
     -# Queued message sent
     queued two ok
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const messages = await twin.discord.thread(thread.id).getMessages()
   const sent = messages.filter((message) => message.content === '-# Queued message sent')
@@ -140,10 +140,10 @@ test('message delete takes items out of the queue', async () => {
     Keep me queued-two. queue
     --- from: assistant (TestBot)
     slow-done
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     -# Queued message sent
     queued two ok
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   await expectNever({ threadId: thread.id, text: 'queued one ok' })
 })
@@ -183,11 +183,11 @@ test('an edit of a queued message replaces it silently; an edit of a prompt that
     [attachment: queued-notes.txt]
     --- from: assistant (TestBot)
     slow-done
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     [reply to tommy: Replacement edited-marker. queue]
     -# Queued message sent
     edited ok
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   await expectNever({ threadId: thread.id, text: 'queued one ok' })
   // The new item keeps the edited message's attachment.
@@ -219,11 +219,11 @@ test('an edit of a user who cannot use Kimaki gets no reaction', async () => {
     Replacement edited-marker. queue
     --- from: assistant (TestBot)
     slow-done
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     [reply to tommy: Replacement edited-marker. queue]
     -# Queued message sent
     queued one ok
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   await expectNever({ threadId: thread.id, text: 'edited ok' })
 })
@@ -249,11 +249,11 @@ test('/queue and /clear-queue', async () => {
     -# Cleared 1 queued message
     -# » Slash queued-one
     slow-done
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     [reply to TestBot: -# » **tommy:** Slash queued-two]
     -# Queued message sent
     queued two ok
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   await expectNever({ threadId: thread.id, text: 'queued one ok' })
 })

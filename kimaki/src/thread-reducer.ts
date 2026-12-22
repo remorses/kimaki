@@ -183,7 +183,7 @@ export type Effect =
   // answers the waiting CLI call: the Discord URL of each file once posted, or why not.
   | { type: 'attachments'; files: readonly UploadFile[]; settle: (result: Error | string[]) => void }
   // The executor adds the git branch of `directory` and the defaults of `channelId` when it posts.
-  | { type: 'footer'; channelId: string; directory: string; durationMs: number; contextTokens: number; contextLimit: number | null; model: ModelRef; agent: string | null; notify: boolean; backgroundShells: number; backgroundTasks: number }
+  | { type: 'footer'; channelId: string; directory: string; durationMs: number; contextTokens: number; model: ModelRef; agent: string | null; notify: boolean; backgroundShells: number; backgroundTasks: number }
   // Posts the messages in order; the first replies to `replyTo` when set. `echo`: holds user text, no mentions.
   | { type: 'show'; key: string; messages: readonly UiMessage[]; replyTo: string | null; notify: boolean; echo?: boolean }
   // Edits the messages `show` posted under `key` (by index; the last one covers the rest).
@@ -433,7 +433,7 @@ function modelContextLimit({ model, prefs }: { model: ModelRef | null; prefs: Pr
 }
 
 // The footer closing the answer of `turn` at `at`.
-function emitFooter({ draft, prefs, emit, turn, at, notify }: Context & { turn: Draft<Turn>; at: number; notify: boolean }) {
+function emitFooter({ draft, emit, turn, at, notify }: Context & { turn: Draft<Turn>; at: number; notify: boolean }) {
   // No model step ran (a compaction-only execution): nothing to summarize.
   if (!turn.model) return
   // The answer posted no text or tool line (e.g. an IDLE_REPLY, only hidden tools).
@@ -446,7 +446,6 @@ function emitFooter({ draft, prefs, emit, turn, at, notify }: Context & { turn: 
     directory: draft.directory,
     durationMs: at - turn.startedAt,
     contextTokens: turn.tokens,
-    contextLimit: modelContextLimit({ model: turn.model, prefs }),
     model: { ...turn.model },
     agent: turn.agent,
     notify,

@@ -141,10 +141,10 @@ test('/skill and /command run catalog entries through project autocomplete', asy
     -# *main ⋅ Ns ⋅ deterministic-v2*
     -# » **tommy:** /opencode explain skill-marker
     skill reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     -# » **tommy:** /hello world
     command reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -188,14 +188,14 @@ test('/<agent>-agent sets the channel agent, or starts a session with a prompt',
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ plan*
     plan reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(await discord.thread(built.id).text()).toMatchInlineSnapshot(`
     "--- from: assistant (TestBot)
     -# » **tommy:** Build it build-marker
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     build reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ build*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ build*"
   `)
 })
 
@@ -219,15 +219,15 @@ test('/<cmd>-cmd, /<skill>-skill and a `/server:prompt` message run in the threa
     -# *main ⋅ Ns ⋅ deterministic-v2*
     -# » **tommy:** /hello world
     command reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     -# » **tommy:** /opencode explain skill-marker
     skill reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     /fake:greet World
     --- from: assistant (TestBot)
     mcp reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 
   const sessionId = bot.store.getState().roots[thread.id]!
@@ -288,10 +288,10 @@ test('/queue-command queues an OpenCode command after the current run', async ()
     -# *using deterministic-provider/deterministic-v2 ⋅ plan*
     -# » **tommy:** /later please
     slow-done
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     [reply to TestBot: -# » **tommy:** /later please]
     -# Queued message sent
     queued command reply
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })

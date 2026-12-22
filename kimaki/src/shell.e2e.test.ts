@@ -100,7 +100,7 @@ test('!cmd while busy runs at once, does not interrupt, and its output reaches t
     What did it print? shell-check
     --- from: assistant (TestBot)
     I saw your shell output
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -163,11 +163,11 @@ test('/command args runs an OpenCode command; unknown names are plain text', asy
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     reviewed
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
     --- from: user (tommy)
     /nope unknown-marker
     --- from: assistant (TestBot)
     plain text
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })

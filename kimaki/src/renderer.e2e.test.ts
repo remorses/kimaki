@@ -172,7 +172,7 @@ test('shell and edit lines are shown, read is hidden at the default verbosity', 
     -# ◼︎ edit *notes.md* (+1-0)
 
     Edited notes.md.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -186,7 +186,7 @@ test('Code Mode execute shows one line with its description, inner tool calls hi
     -# ┣ execute _Look up models and MCP resources_
 
     Found the models.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -201,7 +201,7 @@ test('Code Mode execute shows the code error, not the inner calls the script cau
     -#  ⨯  execute _Error: broken on purpose_
 
     The code failed.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -255,7 +255,7 @@ test('table and callout render as components, long code splits into valid messag
       {
         "components": false,
         "fences": 0,
-        "length": 39,
+        "length": 44,
       },
     ]
   `)
@@ -359,7 +359,7 @@ test('table and callout render as components, long code splits into valid messag
     const value78 = compute(78) // line 78
     const value79 = compute(79) // line 79
     \`\`\`
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })
 
@@ -375,11 +375,11 @@ test('native subagent: parent finishes first, child tools stay private, completi
     -# ┣ general **Find markdown files**
 
     Started the file search.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2 ⋅ 1 bg task*
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ 1 bg task*
     -# general finished: Find markdown files
 
     The child found notes.md.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   const root = bot.store.getState().roots[thread.id]!
   const client = await server.client()
@@ -402,6 +402,6 @@ test('channel verbosity text shows only text and edit lines', async () => {
     -# ◼︎ edit *notes.md* (+1-0)
 
     Edited notes.md.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })

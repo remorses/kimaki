@@ -108,7 +108,7 @@ test('a big idle session is compacted when OpenCode warming ends, a small one ne
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Done.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
   expect(warmedBefore).toBeGreaterThanOrEqual(2)
   // The small session's warming ended first: its check may still run, so poll briefly.
@@ -128,6 +128,6 @@ test('a big session whose last answer outlasts the checks is compacted once it e
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Done.
-    -# *main ⋅ Ns ⋅ N% ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
   `)
 })

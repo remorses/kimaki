@@ -8,7 +8,7 @@ import { splitReplies } from './plugin/coordinator.ts'
 import { emptyView, reduce, shellCallShown, type ThreadEvent } from './thread-reducer.ts'
 import { DEFAULT_PREFS, effectLines, loadFixture, replay, rootSessionId } from './test/replay.ts'
 
-test('text-only turn: banner, text, typing, footer with context percent', () => {
+test('text-only turn: banner, text, typing, footer with context tokens', () => {
   const events = loadFixture('tools.events.jsonl').filter((event) => !event.type.startsWith('session.tool.'))
   const { view, effects } = replay({ events })
   expect(effects).toMatchInlineSnapshot(`
@@ -41,7 +41,6 @@ test('text-only turn: banner, text, typing, footer with context percent', () => 
         "backgroundShells": 0,
         "backgroundTasks": 0,
         "channelId": "channel",
-        "contextLimit": 400000,
         "contextTokens": 25653,
         "directory": "/project",
         "durationMs": 17597,
@@ -240,7 +239,6 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
         "backgroundShells": 0,
         "backgroundTasks": 0,
         "channelId": "channel",
-        "contextLimit": 400000,
         "contextTokens": 24969,
         "directory": "/project",
         "durationMs": 1387,
@@ -474,16 +472,16 @@ test('coordinator: a prompt reply goes to its Discord message, a queued one gets
       "[react 102] +⏳",
       "[react 103] +⏳",
       "[reply to 101] Done.",
-      "[silent] -# *main ⋅ 10s ⋅ 6% ⋅ gpt-6-luna#low*",
+      "[silent] -# *main ⋅ 10s ⋅ 20k tok ⋅ gpt-6-luna#low*",
       "[react 102] -⏳",
       "[reply to 102] -# Queued message sent",
       "apple",
-      "[silent] -# *main ⋅ 2s ⋅ 6% ⋅ gpt-6-luna#low*",
+      "[silent] -# *main ⋅ 2s ⋅ 20k tok ⋅ gpt-6-luna#low*",
       "[react 103] -⏳",
       "[reply to 103] -# Queued message sent",
       "cherry",
       "[typing off]",
-      "-# *main ⋅ 2s ⋅ 6% ⋅ gpt-6-luna#low*",
+      "-# *main ⋅ 2s ⋅ 20k tok ⋅ gpt-6-luna#low*",
     ]
   `)
   // A coordinator that starts a worker answers IDLE: the queued prompt still shows that it started.
