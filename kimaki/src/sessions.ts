@@ -66,7 +66,8 @@ export function forkPrompt({
   threadId: string
 }): string {
   return [
-    'The user forked this session into a new thread for the request below. The original session keeps working on its own task.',
+    // OpenCode's fork notice already says the original keeps running and owns its work.
+    'The user forked this session into a new thread for the request below.',
     'Do NOT continue or resume the previous task. Only do what the request below asks.',
     '',
     `Parent session: ${parentSessionId} (thread <#${sourceThreadId}>)`,
