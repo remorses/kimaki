@@ -14,7 +14,7 @@
 //   cold thread      a bound thread without a view yet (bound in an earlier
 //                    bot run): read its project channel and directory once.
 
-import { ChannelType, DiscordAPIError, RESTJSONErrorCodes, type Client } from 'discord.js'
+import { ChannelType, DiscordAPIError, Events, RESTJSONErrorCodes, type Client } from 'discord.js'
 
 import type { Analytics } from './analytics.ts'
 import { verbosityFromV1, type KimakiDb } from './db.ts'
@@ -215,6 +215,8 @@ export function createEventLoop({
     const sessionId = store.getState().roots[threadId]
     const loaded = await (async () => {
       if (!sessionId) return null
+      // Before READY the guild cache is empty and channels.fetch returns null for every thread.
+      if (!discord.isReady()) await new Promise<void>((resolve) => discord.once(Events.ClientReady, () => resolve()))
       const thread = await discord.channels.fetch(threadId).catch((e) => e instanceof DiscordAPIError && e.code === RESTJSONErrorCodes.UnknownChannel ? null : new DiscordError({ operation: `fetch thread ${threadId}`, cause: e }))
       if (thread instanceof Error) return thread
       // A coordinator channel is its own conversation.
