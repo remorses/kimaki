@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./sdk": {
+      "types": "./dist/grok-bot.d.ts",
+      "default": "./dist/grok-bot.js"
+    },
     "./src": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"

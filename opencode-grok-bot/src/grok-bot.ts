@@ -94,7 +94,7 @@ function appDataDir() {
 
 function readJson(file: string) {
   return errore.try(
-    () => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>,
+    () => JSON.parse(fs.readFileSync(file, 'utf8')) as { appVersion?: string; 'cursor-accounts'?: string },
     (cause) => new GrokBotAuthError({ reason: `cannot read ${file}`, cause }),
   )
 }
@@ -245,7 +245,7 @@ export function createGrokBotClient({ token }: { token: TokenSource }) {
         'x-sand-box-namespace': 'prod',
         // The app sends the device time zone with prompts.
         'x-cursor-timezone': Intl.DateTimeFormat().resolvedOptions().timeZone,
-        ...(login.teamId ? { 'x-cursor-team-id': login.teamId } : {}),
+        ...(login.teamId ? { 'x-cursor-team-id': login.teamId } : undefined),
       },
       body: JSON.stringify(body),
     }).catch((cause) => new GrokBotRequestError({ method, reason: 'request failed', cause }))
@@ -306,6 +306,34 @@ export function downloadPath({ url, name }: { url: string; name: string }) {
 }
 
 export type GrokBotClient = ReturnType<typeof createGrokBotClient>
+
+type ComputerRequest = { client: GrokBotClient; signal: AbortSignal }
+
+function computerRunState({ method, state }: { method: string; state: string | undefined }) {
+  switch (state) {
+    case 'SAND_BOX_RUN_STATE_ABSENT': return 'absent' as const
+    case 'SAND_BOX_RUN_STATE_HIBERNATED': return 'hibernated' as const
+    case 'SAND_BOX_RUN_STATE_STARTING': return 'starting' as const
+    case 'SAND_BOX_RUN_STATE_RUNNING': return 'running' as const
+    default: return new GrokBotRequestError({ method, reason: 'unrecognized computer state' })
+  }
+}
+
+// Reads the shared computer without waking it.
+export async function computerState({ client, signal }: ComputerRequest) {
+  const method = 'GetSandBoxRunState'
+  const result = await client.call<{ state?: string }>({ method, body: {}, signal })
+  if (result instanceof Error) return result
+  return computerRunState({ method, state: result?.state })
+}
+
+// EnsureSandBox also returns connection credentials. Return only the state.
+export async function wakeComputer({ client, signal }: ComputerRequest) {
+  const method = 'EnsureSandBox'
+  const result = await client.call<{ runState?: string }>({ method, body: { wake: true, supportsScreenSockets: true }, signal })
+  if (result instanceof Error) return result
+  return computerRunState({ method, state: result?.runState })
+}
 
 // Bot IDs are the UUID `agentId`, not the numeric `id` of GrokBotAgent.
 type ServerAgent = { agentId?: string; name?: string; kind?: string; createdAtMs?: string }
