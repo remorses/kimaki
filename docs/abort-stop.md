@@ -18,9 +18,9 @@ description: Recorded evidence, stop ownership, and regression coverage for Kima
 A btw deleted in OpenCode keeps its Kimaki binding. Its interrupt fails with `SessionNotFoundError`, so abort leaves it out of the stop instead of failing the whole tree.
 6. Confirm the stop only when the tree is idle. Report an incomplete stop on error or timeout.
 
-Slash abort includes the root and all bound btws, including idle btws with detached work. CLI abort of a btw includes only that btw and its descendants. A fork in another thread and an unrelated session in the same folder are outside the stop scope.
+Slash abort includes the root and all bound btws, including idle btws with detached work. CLI abort of a btw includes only that btw and its descendants. A fork in another thread, an automation run with its own thread, and an unrelated session in the same folder are outside the stop scope.
 
-The OpenCode client, plugin, and isolated test binary use **2.5.0**, the lowest release tested successfully. Releases 2.4.0 and 2.4.5 expose the job API but fail the detached Code Mode cancellation regression. Stable services must use 2.5.0 or later.
+Kimaki supports OpenCode **2.5.0** and later, the lowest release tested successfully. The client, plugin and test binary use 2.6.7. Releases 2.4.0 and 2.4.5 expose the job API but fail the detached Code Mode cancellation regression. Stable services must use 2.5.0 or later.
 
 The installed service binary `0.0.0-dev-1441` passes all four abort regressions in an isolated service. The installed PATH CLI is 2.4.5: update it before Kimaki needs to start a new stable service. No live service was upgraded or restarted for this verification.
 

@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 
+import { isRunSession } from '../automations.ts'
 import { autostartBot } from '../autostart.ts'
 import { readBuiltinSkills } from '../builtin-skills.ts'
 import { fileEditTool, recordToolEdits } from '../file-edit-log.ts'
@@ -50,7 +51,8 @@ export default Plugin.define({
     // session rules, but nobody answers them in Discord: they get no question tool.
     async function isKimakiSubagent(sessionID: string) {
       const session = await ctx.session.get({ sessionID }).catch(() => null)
-      if (!session?.parentID) return false
+      // An automation run answers in its own Discord thread, so its questions reach the user.
+      if (!session?.parentID || isRunSession(session.id)) return false
       return Boolean(await marker(sessionID))
     }
     // The tool list hides it; this also denies calls that reach it another way (Code Mode).

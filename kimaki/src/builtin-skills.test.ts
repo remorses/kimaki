@@ -95,6 +95,7 @@ test('--disable-prompt removes exactly the headings of each section', () => {
       "## discord user mentions",
       "## starting new sessions from CLI",
       "## scheduled sends and routines",
+      "## automations and MCP events",
       "## reading other sessions",
     ]
   `)

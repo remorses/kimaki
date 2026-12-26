@@ -12,6 +12,7 @@ import { ChannelType, type Client, type TextChannel, type ThreadChannel } from '
 
 import type { AgentUi } from './agent-ui.ts'
 import type { Analytics } from './analytics.ts'
+import { jsonObject } from './automations.ts'
 import type { PromptSection } from './builtin-skills.ts'
 import type { CoordinatorNotes } from './coordinator.ts'
 import type { KimakiDb } from './db.ts'
@@ -192,10 +193,6 @@ export type SessionMarker = {
   task: ScheduledRun | null
   // Discord users the bot added to the thread (its author, `kimaki send --user`): they see it in the sidebar.
   followers: string[]
-}
-
-function jsonObject(value: JsonValue | undefined): { readonly [key: string]: JsonValue } | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : null
 }
 
 export function readMarker(metadata: SessionMetadata | undefined): SessionMarker | null {

@@ -2,7 +2,8 @@
 // TODO: use a native stop-tree endpoint when exposed. https://github.com/anomalyco/opencode/blob/dev/packages/core/src/session/stop-tree.ts
 import type { OpenCodeClient, SessionInboxInfo } from '@opencode/client'
 
-import { oc, rootSession, type Bot } from './bot.ts'
+import { isRunSession } from './automations.ts'
+import { oc, rootSession, threadOfSession, type Bot } from './bot.ts'
 import { ConfigError, OpenCodeError } from './errors.ts'
 import { createLogger } from './logger.ts'
 import { cancelPendingUi, clearQueue } from './prompt.ts'
@@ -15,12 +16,15 @@ const ABORT_TIMEOUT_MS = 30_000
 const CHILD_PAGE_SIZE = 100
 
 // Discover from OpenCode, not the rendered view: it can be cold or miss an idle child's jobs.
-async function discover({ client, owned, signal }: { client: OpenCodeClient; owned: Set<string>; signal: AbortSignal }) {
+// An automation run with its own thread is independent work: only an abort in that thread stops it.
+async function discover({ bot, client, owned, signal }: { bot: Bot; client: OpenCodeClient; owned: Set<string>; signal: AbortSignal }) {
   for (const sessionID of owned) {
     let cursor: string | undefined
     do {
       const page = await client.session.list({ parentID: sessionID, limit: CHILD_PAGE_SIZE, cursor }, { signal })
-      for (const child of page.data) owned.add(child.id)
+      for (const child of page.data) {
+        if (!isRunSession(child.id) || !threadOfSession(bot, child.id)) owned.add(child.id)
+      }
       cursor = page.cursor.next ?? undefined
     } while (cursor)
   }
@@ -48,11 +52,16 @@ async function removeShells({ client, owned, signal }: { client: OpenCodeClient;
 async function stopWork({ bot, roots, signal }: { bot: Bot; roots: string[]; signal: AbortSignal }) {
   return oc(bot, 'stop session work', async (client) => {
     const owned = new Set(roots)
+    // OpenCode lists the jobs of every descendant, also of independent runs.
+    const listJobs = async () => {
+      const lists = await Promise.all(roots.map((sessionID) => client.experimental.job.list({ sessionID, descendants: true }, { signal })))
+      return lists.flat().filter((job) => owned.has(job.sessionID))
+    }
     const stop = (sessionID: string) => client.session.interrupt({ sessionID, resume: false }, { signal })
     while (true) {
       signal.throwIfAborted()
-      await discover({ client, owned, signal })
-      const jobs = (await Promise.all(roots.map((sessionID) => client.experimental.job.list({ sessionID, descendants: true }, { signal })))).flat()
+      await discover({ bot, client, owned, signal })
+      const jobs = await listJobs()
       // Cancel before joining children: their terminal notices can wake the parent.
       const cancelling = await Promise.allSettled(jobs.filter((job) => job.status === 'running').map((job) => client.experimental.job.cancel({ id: job.id }, { signal })))
       const stopping = await Promise.allSettled([...owned].map(stop))
@@ -69,15 +78,14 @@ async function stopWork({ bot, roots, signal }: { bot: Bot; roots: string[]; sig
       const settling = await client.session.active({ signal })
       if ([...owned].some((id) => settling[id])) continue
       // Cancellation itself can publish a completion notice. Drain it before acknowledging /abort.
-      const pending = (await Promise.all(roots.map((sessionID) => client.experimental.job.list({ sessionID, descendants: true }, { signal })))).flat()
-      if (pending.length > 0) continue
+      if ((await listJobs()).length > 0) continue
       const inboxes = await Promise.all([...owned].map((sessionID) => client.session.inbox.list({ sessionID }, { signal })))
       if (inboxes.some((inbox) => inbox.some((item) => !isKimakiNote(item)))) continue
       const active = await client.session.active({ signal })
       if ([...owned].some((id) => active[id])) continue
       // An execution stopped during discovery may have created one last child.
       const before = owned.size
-      await discover({ client, owned, signal })
+      await discover({ bot, client, owned, signal })
       if (owned.size !== before) continue
       logger.log(`stopped ${owned.size} sessions rooted at ${roots.join(', ')}`)
       return

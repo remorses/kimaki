@@ -1,0 +1,97 @@
+---
+title: Automations and MCP events
+sidebarTitle: Automations
+description: Start an agent when something happens, like a new error in Strada. Every run opens its own Discord thread you can read and reply to.
+icon: lucide:radio
+---
+
+An **automation** starts an agent when something happens: an **MCP event** (a new error, a failed health check) or a timer. Every run opens its own Discord thread. Reply in it to continue the work.
+
+Ask for one in plain words, in any Kimaki session:
+
+```text
+Watch new Strada errors of my-app. For each one, find the root cause and
+mention me when it needs a fix.
+```
+
+```diagram
+  new error           MCP server             OpenCode                    Discord
+      │                    │                     │                          │
+      ├───────────────────▶│                     │                          │
+      │                    ├──── MCP event ─────▶│                          │
+      │                    │                     ├── agent run ────────────▶│  new thread
+      │                    │                     │                          │  answer, mention
+      │                    │                     │◀───────── your reply ────┤
+```
+
+OpenCode stores and runs the automation. Kimaki shows its runs. OpenCode asks once for permission when the agent creates an event watch.
+
+## Example: Strada errors
+
+[Strada](https://strada.sh) tracks the errors of your app and sends an event for each new one. Connect its MCP server once:
+
+```bash
+opencode mcp add strada --global --url https://strada.sh/mcp
+opencode mcp auth strada
+```
+
+The project needs an [alert rule](https://strada.sh/docs/alerts). Then ask the agent to watch `issue.alert`. A new error opens a thread like this:
+
+```text
+Strada errors: New issue: TypeError in checkout
+
+◼︎ automation Strada errors triggered by strada/issue.alert
+┣ New issue: TypeError in checkout
+┣ project: my-app ⋅ reason: first_seen ⋅ exception type: TypeError
+┣ count: 3
+┗ prompt: Find the root cause of this error...
+┣ shell strada issues view a1b2c3d4 -p my-app
+The cart is undefined when the session expires. The fix is in checkout.ts line 12.
+```
+
+Any MCP server with the [Events extension](https://github.com/modelcontextprotocol/ext-events) works the same way.
+
+## Where a run shows
+
+The **target** of the automation decides it. Say what you want and the agent picks it:
+
+| Target | Shows in |
+|---|---|
+| A subagent (`to: { subagent: 'general' }`) | A new thread for every run |
+| None, or a session | The thread or channel of that session |
+| Code that sends nothing | Nowhere |
+
+A subagent run can only use an agent whose `mode` is `subagent` or `all`. To run your own agent, set `mode: all` in its config. OpenCode's built-in `build` agent is refused.
+
+Every run starts with these lines, also in an existing thread: the automation, what triggered it, and the main fields of the event.
+
+## Who gets notified
+
+You are **not added** to every run thread, so frequent events do not fill your sidebar. The agent mentions you when it found something. When a run waits for a permission or a question, Kimaki adds you to its thread.
+
+In a [coordinator channel](./coordinator.mdx) a failed run also wakes the coordinator.
+
+## Many events at once
+
+OpenCode starts one run for **each event**. Kimaki pauses an automation that starts more than 10 runs in 10 minutes and tells you in the session that made it. For noisy events, ask for a filter in code:
+
+```text
+Watch new Strada errors of my-app, but start at most one run per issue per day.
+```
+
+## Restarts
+
+Runs that start while Kimaki is **stopped** are not lost. On the next start Kimaki opens their threads, for the last 24 hours and at most the 5 newest runs of each automation.
+
+An automation belongs to the session that made it and **stops when that session is deleted**. Make long-lived ones in the coordinator channel, or in a thread you keep.
+
+## Automation or routine?
+
+| | [Routine](./routines.mdx) | Automation |
+|---|---|---|
+| Starts on | A date or cron schedule | An MCP event, a timer, or a filter in code |
+| Runs in | A new thread or an existing one | A new thread or an existing session |
+| Worktree, `--pre-run`, reminders | Yes | No |
+| Belongs to | The channel | The session that made it |
+
+List and stop automations by asking the agent, or in the OpenCode app.

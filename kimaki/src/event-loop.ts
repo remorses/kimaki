@@ -11,12 +11,15 @@
 //   unknown session  walk parentID with session.get until a bound session
 //                    (subagents that started before a bot restart). Sessions
 //                    that lead to no thread (TUI sessions) are dropped.
+//                    An automation run opens its own thread here (automation-threads.ts).
 //   cold thread      a bound thread without a view yet (bound in an earlier
 //                    bot run): read its project channel and directory once.
 
 import { ChannelType, DiscordAPIError, Events, RESTJSONErrorCodes, type Client } from 'discord.js'
 
 import type { Analytics } from './analytics.ts'
+import type { AutomationThreads } from './automation-threads.ts'
+import { automationPrompt, isRunSession } from './automations.ts'
 import { verbosityFromV1, type KimakiDb } from './db.ts'
 import type { EffectsRunner } from './effects.ts'
 import { DbError, DiscordError, OpenCodeError } from './errors.ts'
@@ -51,6 +54,9 @@ type Held = { events: ThreadEvent[]; loading: boolean; failures: number }
 
 type ThreadSnapshot = { threadId: string; event: Extract<KimakiEvent, { type: 'kimaki.snapshot' }> }
 
+// `replayedAt`: the thread already shows the history up to then, so older held events are duplicates.
+type FoundThread = { threadId: string; chain: ChildLink[]; replayedAt: number | null }
+
 type ChildLink = { sessionId: string; agent: string; parentId: string }
 
 function hold(map: Map<string, Held>, key: string, event: ThreadEvent): Held {
@@ -60,6 +66,19 @@ function hold(map: Map<string, Held>, key: string, event: ThreadEvent): Held {
   // Bounded: a lookup that keeps failing must not grow forever.
   if (entry.events.length > MAX_HELD_EVENTS) entry.events.shift()
   return entry
+}
+
+// The prompt of a run whose start was seen live. `created` alone: the prompt is still on its way.
+function runStart(events: readonly ThreadEvent[]) {
+  const created = events.some((event) => event.type === 'session.created')
+  for (const event of events) {
+    if (event.type !== 'session.inbox.enqueued') continue
+    const { item } = event.data
+    // Other items can come first, for example the git branch note of the plugin.
+    const prompt = item.type === 'synthetic' || item.type === 'user' ? automationPrompt(item.payload) : null
+    if (prompt) return { created, prompt }
+  }
+  return { created, prompt: null }
 }
 
 // A root session execution that finished. error: null on success.
@@ -72,6 +91,7 @@ export function createEventLoop({
   effects,
   recorder,
   analytics,
+  automationThreads,
   onRunEnded,
   onTranscriptDue,
 }: {
@@ -81,6 +101,7 @@ export function createEventLoop({
   effects: EffectsRunner
   recorder: EventRecorder
   analytics: Analytics
+  automationThreads: Pick<AutomationThreads, 'open' | 'waitsForUser'>
   // Every finished or failed run of a thread's root session (voice call notifications).
   onRunEnded: (run: RunEnded) => void
   // A root session stopped running (also after an interrupt): its transcript file is stale.
@@ -201,6 +222,11 @@ export function createEventLoop({
     ) {
       onTranscriptDue(event.data.sessionID)
     }
+    // A snapshot has the ones asked while the bot was away.
+    const waits = event.type === 'kimaki.snapshot'
+      ? event.sessions.some((session) => session.forms.length + session.permissions.length > 0)
+      : event.type === 'form.created' || event.type === 'permission.asked'
+    if (waits) automationThreads.waitsForUser(threadId)
     if (store.getState().threads[threadId] && !coldThreads.has(threadId)) return fold(threadId, event)
     hold(coldThreads, threadId, event)
     void loadView(threadId)
@@ -255,30 +281,40 @@ export function createEventLoop({
 
   // Walks parentID up to a bound session. null = confirmed unrelated (no parent
   // leads to a thread); an Error = lookup failed, try again later.
+  // `openRuns`: an automation run on the way opens its own thread, else it counts as unrelated.
   async function findAncestorThread({
     client,
     sessionId,
+    openRuns,
     signal,
   }: {
     client: OpenCodeClient
     sessionId: string
+    openRuns: boolean
     signal?: AbortSignal
-  }): Promise<OpenCodeError | null | { threadId: string; chain: ChildLink[] }> {
+  }): Promise<OpenCodeError | null | FoundThread> {
     const chain: ChildLink[] = []
     let current = sessionId
-    for (let depth = 0; depth < 8; depth++) {
+    for (let depth = 0; depth <= 8; depth++) {
+      const threadId = store.getState().sessionThreads[current]
+      if (threadId) return { threadId, chain, replayedAt: null }
       const info = await client.session.get({ sessionID: current }, { signal }).catch((e) => new OpenCodeError({ operation: 'session.get', cause: e }))
       if (info instanceof Error) return info
+      if (isRunSession(current)) {
+        if (!openRuns) return null
+        const { created, prompt } = runStart(unknownSessions.get(current)?.events ?? [])
+        const opened = await automationThreads.open({ info, prompt: created ? prompt : null })
+        if (opened) return { ...opened, chain }
+        // No thread of its own: it shows in the owner's thread, like a subagent.
+      }
       if (!info.parentID) return null
       chain.unshift({ sessionId: current, agent: info.agent ?? 'subagent', parentId: info.parentID })
-      const threadId = store.getState().sessionThreads[info.parentID]
-      if (threadId) return { threadId, chain }
       current = info.parentID
     }
     return null
   }
 
-  function adoptChain({ threadId, chain }: { threadId: string; chain: readonly ChildLink[] }) {
+  function adoptChain({ threadId, chain }: Pick<FoundThread, 'threadId' | 'chain'>) {
     for (const link of chain) {
       store.setState((current) => ({ sessionThreads: { ...current.sessionThreads, [link.sessionId]: threadId } }))
       deliver(threadId, { type: 'kimaki.child', ...link })
@@ -290,7 +326,7 @@ export function createEventLoop({
     const client = connection.client
     if (!entry || entry.loading || !client) return
     entry.loading = true
-    const found = await findAncestorThread({ client, sessionId })
+    const found = await findAncestorThread({ client, sessionId, openRuns: true })
     entry.loading = false
     if (found instanceof Error) {
       // Keep the held events; the next event of this session retries.
@@ -303,7 +339,10 @@ export function createEventLoop({
       return
     }
     adoptChain(found)
-    for (const event of entry.events) deliver(found.threadId, event)
+    const { threadId, replayedAt } = found
+    for (const event of entry.events) {
+      if (replayedAt === null || !('created' in event) || event.created > replayedAt) deliver(threadId, event)
+    }
   }
 
   // What OpenCode runs and waits on now, per thread: busy state, root
@@ -327,7 +366,7 @@ export function createEventLoop({
     const active = await client.session.active({ signal }).catch((e) => new OpenCodeError({ operation: 'session.active', cause: e }))
     if (active instanceof Error) return active
     const unknown = Object.keys(active).filter((id) => !store.getState().sessionThreads[id] && !ignoredSessions.has(id))
-    const found = await Promise.all(unknown.map((sessionId) => findAncestorThread({ client, sessionId, signal })))
+    const found = await Promise.all(unknown.map((sessionId) => findAncestorThread({ client, sessionId, openRuns: false, signal })))
     if (signal.aborted) return new OpenCodeError({ operation: 'sync (superseded)' })
     for (const result of found) {
       if (result && !(result instanceof Error)) adoptChain(result)
@@ -435,6 +474,8 @@ export function createEventLoop({
       first?: readonly KimakiEvent[]
     }): Promise<void> {
       ignoredSessions.delete(sessionId)
+      // A lookup in progress (an automation run) delivers its held events itself.
+      if (!unknownSessions.get(sessionId)?.loading) unknownSessions.delete(sessionId)
       coldThreads.delete(threadId)
       const btws = btwsOf(threadId)
       commit({
@@ -522,19 +563,32 @@ export function createEventLoop({
       if (!sessionId) return
       const { sessionThreads } = store.getState()
       const threadId = sessionThreads[sessionId]
-      if (threadId) return deliver(threadId, event)
+      // Events held by a lookup go first.
+      if (threadId && !unknownSessions.has(sessionId)) return deliver(threadId, event)
       if (ignoredSessions.has(sessionId)) return
-      const parentThread = event.type === 'session.created' && event.data.parentID ? sessionThreads[event.data.parentID] : null
+      const parentThread = event.type === 'session.created' && event.data.parentID && !isRunSession(sessionId) ? sessionThreads[event.data.parentID] : null
       if (parentThread) {
         store.setState((current) => ({ sessionThreads: { ...current.sessionThreads, [sessionId]: parentThread } }))
         return deliver(parentThread, event)
       }
-      hold(unknownSessions, sessionId, event)
+      const { events } = hold(unknownSessions, sessionId, event)
+      // A run gets its thread when OpenCode accepts its prompt: a refused run opens none.
+      if (isRunSession(sessionId)) {
+        const { created, prompt } = runStart(events)
+        if (created && !prompt) {
+          if (event.type === 'session.deleted') unknownSessions.delete(sessionId)
+          return
+        }
+      }
       void resolveUnknownSession(sessionId)
     },
 
     onDisconnect(): void {
       connection.client = null
+      // Runs that still wait for their prompt: refused, or catchUp() finds them after the reconnect.
+      for (const [sessionId, entry] of unknownSessions) {
+        if (!entry.loading && isRunSession(sessionId)) unknownSessions.delete(sessionId)
+      }
     },
   }
 }

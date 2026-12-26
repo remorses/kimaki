@@ -38,6 +38,7 @@ flowchart TB
         eventLoop["fa:fa-repeat event-loop.ts<br/>route by sessionID, hydrate"]:::blue
         reducer["fa:fa-function-square thread-reducer.ts · pure<br/>event + view to view + effects"]:::blue
         store{{"fa:fa-brain store.ts · zustand · in-memory<br/>roots, sessionThreads, threads,<br/>verbosity, coordinator"}}:::teal
+        automations["fa:fa-radio automation-threads.ts<br/>one thread per automation run"]:::blue
         coordinator["fa:fa-crown coordinator.ts<br/>session-finished notes"]:::blue
         effects["fa:fa-pen-line effects.ts<br/>only Discord writer"]:::blue
       end
@@ -77,6 +78,7 @@ flowchart TB
   subgraph external[Third-party services]
     direction LR
     postgres[("fa:fa-planetscale Postgres · PlanetScale<br/>5 models")]:::amber
+    mcpServers["fa:fa-radio MCP servers<br/>Strada issue.alert"]:::purple
     providers["fa:fa-sparkles model providers<br/>Anthropic, OpenAI, Gemini"]:::purple
     slack["fa:fa-slack Slack API"]:::purple
     strada["fa:fa-chart-line Strada analytics"]:::purple
@@ -105,6 +107,11 @@ flowchart TB
   eventLoop -->|bindings, views| store
   eventLoop -->|record| dataFiles
   eventLoop -->|run ended| coordinator
+  eventLoop -->|unbound ses_aut_ run| automations
+  automations -->|create thread| discord
+  automations -->|list, pause, mark run| ocServer
+  automations -->|thread_sessions| sqlite
+  mcpServers -->|MCP events| ocServer
   coordinator -->|notes| prompt
   scheduler -->|due routines, wakes| prompt
   scheduler --> sqlite

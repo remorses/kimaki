@@ -15,6 +15,7 @@ import {
 } from 'discord.js'
 import { z } from 'zod'
 
+import { eventTitle, type AutomationPrompt } from './automations.ts'
 import type { Verbosity } from './db.ts'
 import { formatDuration, formatTokens } from './session-events.ts'
 
@@ -221,6 +222,57 @@ export function formatCompacted({ tokens, percent }: { tokens: number | null; pe
 
 export function formatCacheMiss({ read, expected, idleMs }: { read: number; expected: number; idleMs: number }): string {
   return asSubtext(`prompt cache miss: ${formatTokens(read)} of ${formatTokens(expected)} tokens cached, ${formatDuration(idleMs)} after the last request`)
+}
+
+// Short lines: a line Discord wraps continues without its glyph.
+const AUTOMATION_LINE_CHARS = 70
+const EVENT_FACT_LINES = 2
+const EVENT_FACT_CHARS = 60
+// Hashes and IDs: they say nothing to a person.
+const OPAQUE_ID = /^(?=.*\d)[\w-]{20,}$/
+
+// Event data can come from anyone: no markdown, links or mentions.
+function untrusted(text: string, max: number): string {
+  return inline(text, max).replace(/([[\]<>#@])/g, '\\$1')
+}
+
+// The short fields of an event as lines: `project: my-app ⋅ users impacted: 3`. Skips the title,
+// IDs, long texts, nested data, repeated values and empty ones (also 0 and false).
+function eventFacts(data: Extract<AutomationPrompt['trigger'], object>['data']): string[] {
+  const shown = new Set<string>([eventTitle(data) ?? ''])
+  const lines: string[] = []
+  for (const [key, value] of Object.entries(data)) {
+    if (!value || typeof value === 'object') continue
+    if (typeof value === 'string') {
+      if (!value.trim() || value.length > EVENT_FACT_CHARS || OPAQUE_ID.test(value) || shown.has(value)) continue
+      shown.add(value)
+    }
+    const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ').toLowerCase()
+    const fact = `${untrusted(label, EVENT_FACT_CHARS)}: ${untrusted(String(value), EVENT_FACT_CHARS)}`
+    const joined = lines.length > 0 ? `${lines.at(-1)} ⋅ ${fact}` : fact
+    if (lines.length > 0 && joined.length <= AUTOMATION_LINE_CHARS) lines[lines.length - 1] = joined
+    else if (lines.length < EVENT_FACT_LINES) lines.push(fact)
+    else break
+  }
+  return lines
+}
+
+// An automation prompted a session: what triggered it, what happened, and the start of its prompt
+// (every run repeats the same one).
+export function formatAutomation({ name, text, trigger }: AutomationPrompt): string {
+  const event = trigger && typeof trigger === 'object' ? trigger : null
+  const cause = event ? ` by ${inline(`${event.server}/${event.name}`)}` : trigger === 'schedule' ? ' by its schedule' : trigger === 'manual' ? ' by hand' : ''
+  const title = event && eventTitle(event.data)
+  const prompt = truncate(text.replace(/\s+/g, ' ').trim(), AUTOMATION_LINE_CHARS)
+  const details = [
+    ...(title ? [`**${untrusted(title, AUTOMATION_LINE_CHARS)}**`] : []),
+    ...(event ? eventFacts(event.data) : []),
+    ...(prompt ? [`prompt: ${prompt}`] : []),
+  ]
+  return [
+    `◼︎ automation *${inline(name)}* triggered${cause}`,
+    ...details.map((line, index) => `${index === details.length - 1 ? '┗' : '┣'} ${line}`),
+  ].map(asSubtext).join('\n')
 }
 
 // One line, no markdown control characters, so `_x_` and `*x*` stay intact.

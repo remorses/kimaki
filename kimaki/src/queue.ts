@@ -21,8 +21,9 @@
 import type { JsonValue, SessionInboxInfo, V2Event } from '@opencode/client'
 import type { Draft } from 'immer'
 
+import { automationPrompt } from './automations.ts'
 import type { Bot } from './bot.ts'
-import { asSubtext, textOnly } from './format-parts.ts'
+import { asSubtext, formatAutomation, textOnly } from './format-parts.ts'
 import { stripTurnContext } from './system-prompt.ts'
 import { markdownPayloads, type DiscordPayload } from './markdown/components.ts'
 import { BLANK_QUOTE_LINE, DISCORD_TEXT_LIMIT } from './markdown/render-markdown.ts'
@@ -65,6 +66,8 @@ export function discordMessageId(messageId: string): string | null {
 export function promptFields({ payload, channelId }: { payload: { text: string; metadata?: { readonly [key: string]: JsonValue } }; channelId: string }) {
   const text = stripTurnContext(payload.text)
   const discord = payload.metadata?.['discord']
+  const automation = automationPrompt(payload)
+  if (automation) return { external: false, text, username: null, messageId: null, replyTo: null, echo: formatAutomation(automation), note: false }
   // Sent outside Discord (TUI, other clients): echo it like V1 external sync did.
   if (!discord || typeof discord !== 'object' || Array.isArray(discord)) {
     return { external: true, text, username: null, messageId: null, replyTo: null, echo: text.trim() ? formatEcho({ username: 'user', text }) : null, note: false }
@@ -176,6 +179,14 @@ function takeQueued({ draft }: Slice, inboxID: string): PendingInput | null {
   const item = draft.inbox.find((candidate) => candidate.inboxID === inboxID)
   draft.inbox = draft.inbox.filter((candidate) => candidate.inboxID !== inboxID)
   return item?.delivery === 'queue' ? { ...item } : null
+}
+
+// An automation prompted the root. OpenCode sends it as a synthetic item, which never waits in the queue view.
+export function showAutomationPrompt({ draft, emit, payload }: Slice & { payload: Parameters<typeof automationPrompt>[0] }) {
+  const automation = automationPrompt(payload)
+  if (!automation) return
+  emit({ type: 'send', text: formatAutomation(automation), echo: true })
+  draft.lastKind = null
 }
 
 // Root inbox.enqueued. `busy` is the thread busy state before this event.

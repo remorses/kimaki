@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { OpenCodeClient, SessionMetadata, V2Event } from '@opencode/client'
 
+import { automationPrompt, isRunSession } from './automations.ts'
 import type { KimakiDb } from './db.ts'
 import { ConfigError, DbError, OpenCodeError } from './errors.ts'
 import { createLogger } from './logger.ts'
@@ -108,6 +109,11 @@ export async function resolveSession({
   return { threadId: row.thread_id, sessionId: row.session_id }
 }
 
+// A prompt that starts a run: from the user, or from an automation.
+export function isRunPrompt(message: Message): boolean {
+  return message.type === 'user' || (message.type === 'synthetic' && automationPrompt(message) !== null)
+}
+
 export type Message = Awaited<ReturnType<OpenCodeClient['message']['list']>>['data'][number]
 type Session = Awaited<ReturnType<OpenCodeClient['session']['get']>>
 
@@ -166,7 +172,7 @@ export function sessionUsage(messages: readonly Message[]): SessionUsage | null 
   const contextTokens = tokens ? tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write : 0
   // A run starts at a user prompt. Synthetic items also arrive mid-run (subagent results), so they count only without one.
   const before = messages.slice(0, lastIndex)
-  const start = before.findLast((message) => message.type === 'user') ?? before.findLast((message) => message.type === 'synthetic')
+  const start = before.findLast(isRunPrompt) ?? before.findLast((message) => message.type === 'synthetic')
   const endedAt = last.time.completed ?? last.time.created
   const model = step?.type === 'assistant' ? { providerID: step.model.providerID, id: step.model.id } : null
   return { contextTokens, runMs: start ? endedAt - start.time.created : null, endedAt, model }
@@ -182,7 +188,7 @@ function usageLine(usage: SessionUsage | null, now: number): string {
 // subagent completion (session/subagent-completion.ts). Oldest-first input.
 export function finalAnswer(messages: readonly Message[]): string | null {
   for (const message of [...messages].reverse()) {
-    if (message.type === 'user') return null
+    if (isRunPrompt(message)) return null
     if (message.type !== 'assistant') continue
     const text = message.content.flatMap((part) => (part.type === 'text' && part.text.trim() ? [part.text.trim()] : [])).join('\n\n')
     if (text) return text
@@ -436,7 +442,7 @@ export async function sessionActivity({ client, sessions, signal, excluded = [] 
   ]).catch((cause) => new OpenCodeError({ operation: 'read session activity', cause }))
   if (result instanceof Error) return result
   const [active, shells] = result
-  const parents = new Map(sessions.map((session) => [session.id, session.parentID]))
+  const parents = new Map(sessions.map((session) => [session.id, isRunSession(session.id) ? undefined : session.parentID]))
   const busy = new Set<string>()
   const owners = [...Object.keys(active), ...shells.flatMap((page) =>
     page.data.flatMap((shell) => typeof shell.metadata['sessionID'] === 'string' ? [shell.metadata['sessionID']] : []),
@@ -508,7 +514,8 @@ export async function waitForSessions({ client, sessionIds, signal }: { client: 
         })
         if (children instanceof Error) return children
         for (const child of children) {
-          if (seen.has(child.id)) continue
+          // An automation run is independent work of its own thread, not a part of this session.
+          if (seen.has(child.id) || isRunSession(child.id)) continue
           seen.add(child.id)
           sessions.push(child)
         }

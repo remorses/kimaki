@@ -1,5 +1,5 @@
 // Sessions and their threads: the only module that creates session threads
-// and binds sessions to them (spec 27.2). New sessions, /resume, /fork,
+// and binds sessions to them (spec 27.2), next to automation-threads.ts. New sessions, /resume, /fork,
 // /fork-subagent, `. fork` threads, `. btw` sessions, the session marker and the instructions entry.
 
 import fs from 'node:fs'
@@ -42,7 +42,8 @@ import type { Route } from './routes.ts'
 import * as schema from './schema.ts'
 import { disabledSkillRules } from './builtin-skills.ts'
 import { transcriptsDir } from './session-events.ts'
-import { baseInstructions, INSTRUCTION_KEY, type ScheduledRun } from './system-prompt.ts'
+import { baseInstructions, INSTRUCTION_KEY, type AutomationRun, type ScheduledRun } from './system-prompt.ts'
+import type { KimakiEvent } from './thread-reducer.ts'
 import { createWorktree, isLinkedWorktree, resolveWorkingDirectory } from './worktrees.ts'
 
 const logger = createLogger('SESSIONS')
@@ -195,16 +196,16 @@ export async function sessionCwd(bot: Bot, { conversation, directory }: { conver
   return { requestedDirectory: destination }
 }
 
-async function bindThread(
+export async function bindThread(
   bot: Bot,
-  { threadId, sessionId, channelId, directory, isNew }: { threadId: string; sessionId: string; channelId: string; directory: string; isNew: boolean },
+  { threadId, sessionId, channelId, directory, isNew, first }: { threadId: string; sessionId: string; channelId: string; directory: string; isNew: boolean; first?: readonly KimakiEvent[] },
 ): Promise<DbError | void> {
   const inserted = await bot.db
     .insert(schema.thread_sessions)
     .values({ thread_id: threadId, session_id: sessionId, source: 'kimaki' })
     .catch((cause) => new DbError({ operation: 'insert thread_sessions', cause }))
   if (inserted instanceof Error) return inserted
-  await bot.eventLoop.bind({ threadId, sessionId, channelId, directory, isNew })
+  await bot.eventLoop.bind({ threadId, sessionId, channelId, directory, isNew, first })
   logger.log(`session ${sessionId} bound to thread ${threadId}`)
 }
 
@@ -360,7 +361,7 @@ export async function switchAgent(
 }
 
 // The one durable system instruction of a session (spec 5.4).
-async function putInstructions(
+export async function putInstructions(
   bot: Bot,
   {
     sessionId,
@@ -370,6 +371,7 @@ async function putInstructions(
     userId,
     parentSessionId = null,
     scheduledTask = null,
+    automation = null,
   }: {
     sessionId: string
     conversation: Conversation
@@ -378,6 +380,7 @@ async function putInstructions(
     userId: string
     parentSessionId?: string | null
     scheduledTask?: ScheduledRun | null
+    automation?: AutomationRun | null
   },
 ): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
   // The agent list is optional prompt context: a failure must not strand the conversation.
@@ -396,6 +399,7 @@ async function putInstructions(
     agents,
     parentSessionId,
     scheduledTask,
+    automation,
     // Derived from where the session lives, never from bindings that can be stale.
     coordinator: conversation.id === channel.id,
     worktree,

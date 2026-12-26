@@ -34,6 +34,8 @@ import type { Plugin } from '@opencode/plugin'
 import type { SessionContext } from '@opencode/plugin/promise/session'
 import dedent from 'string-dedent'
 
+import { readRunMarker } from '../automations.ts'
+
 // The whole answer of a coordinator turn with nothing for the user. The reducer drops it.
 export const IDLE_REPLY = 'IDLE'
 
@@ -370,8 +372,10 @@ export async function registerReminders(ctx: Plugin.Context): Promise<void> {
   // The reminders this session must have, role first. None for TUI sessions and subagents.
   async function expected(sessionID: string): Promise<Reminder[]> {
     const session = await ctx.session.get({ sessionID }).catch(() => null)
-    if (!session || session.parentID || !markerString(session, 'threadId')) return []
-    const channelId = coordinatorChannel(session)
+    // An automation run counts once it has its own thread: before, its marker still names the owner's.
+    const run = session && readRunMarker({ sessionId: session.id, metadata: session.metadata })
+    if (!session || (session.parentID && !run) || !markerString(session, 'threadId')) return []
+    const channelId = run ? null : coordinatorChannel(session)
     const dataDir = markerString(session, 'dataDir')
     if (!dataDir) return []
     const [role, user] = await Promise.all([
@@ -480,6 +484,8 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     Run sessions in parallel only when their write scopes do not overlap. Otherwise use separate worktrees, or run them one after another. One worker owns one coherent task: do not split a task into tiny sessions that depend on each other.
 
+    **Reacting to MCP events** (a new error, an alert): create an OpenCode automation yourself with your automation tools, not in a worker, because it stops when its session is deleted. With \`to: { subagent: 'general' }\` every run gets its own new thread in this channel. Without \`to\` it runs in this session and fills your context. Its prompt must be self-contained and tell the run to mention the user only when something matters.
+
     ### 4. writing a worker prompt
 
     A worker starts with no memory of this conversation. It loads AGENTS.md and the project instructions itself: never tell it to read them or repeat their rules. The user reads the prompt in Discord, so keep it concise: no headings, short bullet lists, only **bold**, lists and \`code\`.
@@ -532,6 +538,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     - \`<session-finished ... wake="false">\` with a \`<shown-to-user>\` block: a run ended in a thread the user follows (you passed \`--user\`, or the user started it). The user read the answer in the thread. Never repeat or summarize it; use it as context.
     - \`<session-finished ... prompt="other" wake="false">\`: a run you did not prompt ended (the user writing in a worker thread, other threads of this channel, routines). The user saw the answer in the thread. Run \`kimaki session read <id>\` only when the result changes what you do next.
+    - \`<session-finished ... automation="<name>" wake="false">\`: a run of an automation ended in its own thread. The run mentions the user itself when something matters. Do nothing.
     - \`<session-started ... prompt="yours">\`: your \`kimaki send\` started a thread (a worker or a fork). Proof the thread exists (see below).
     - \`<session-started ... prompt="other">\`: a thread of this channel started without you (the user with /new-session or a fork, another project's session, a routine). It carries the first prompt. Do nothing: its worker handles it.
     - \`<thread-prompt>\`: someone other than you wrote to a worker thread (the user in Discord, another session with \`kimaki send\`). Do nothing: the worker handles it.

@@ -20,6 +20,7 @@ import { createIngress } from './ingress.ts'
 import { runLockRoute } from './lock-routes.ts'
 import { installShim, type LockServer } from './lock-server.ts'
 import { createLogger } from './logger.ts'
+import { createAutomationThreads } from './automation-threads.ts'
 import { createCoordinatorNotes } from './coordinator.ts'
 import { installPluginShim, watchOpencode, type OpencodeEndpoint } from './opencode-server.ts'
 import { countUserProjects, defaultMachineName } from './project.ts'
@@ -176,7 +177,8 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
     voiceCalls.runEnded(run)
     coordinatorNotes.runEnded(run)
   }
-  const eventLoop = createEventLoop({ store, db, discord, effects, recorder, analytics: options.analytics, onRunEnded, onTranscriptDue })
+  const automationThreads = createAutomationThreads({ onRunEnded })
+  const eventLoop = createEventLoop({ store, db, discord, effects, recorder, analytics: options.analytics, automationThreads, onRunEnded, onTranscriptDue })
   const loaded = await eventLoop.load()
   if (loaded instanceof Error) return loaded
   // Before the service is used, so a service started by ensure() loads it at once.
@@ -233,6 +235,7 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
   ingress.register(bot)
   voiceCalls.register(bot)
   coordinatorNotes.register(bot)
+  automationThreads.register(bot)
   if (options.sortChannels) {
     const stopSort = registerChannelSort(bot, { delayMs: options.sortChannelsDelayMs ?? SORT_CHANNELS_DELAY_MS })
     cleanup.defer(stopSort)
@@ -260,6 +263,7 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
   if (failure) return failure
   const refreshed = await refreshCliContext(bot)
   if (refreshed instanceof Error) return refreshed
+  cleanup.defer(automationThreads.start(bot))
   const commands = registerSlashCommands(bot, createInteractionRegistry(), { globalDirectory: options.opencodeConfigDir })
   cleanup.defer(() => commands.stop())
   // Awaited so the handle is only returned once every guild has its commands.

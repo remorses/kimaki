@@ -68,7 +68,7 @@ import {
 import { IDLE_REPLY, splitReplies } from './plugin/coordinator.ts'
 import { closePermission, hydratePermissions, showPermission, STATUS, type PendingPermission } from './permissions.ts'
 import { cancelForm, closeForm, formatAnswer, hydrateForms, markExpiring, showForm, withAnswer, type PendingForm } from './questions.ts'
-import { cancelQueued, deliverQueued, enqueueInput, hydrateQueue, isNote, promoteQueued, promptFields, queuedItems, type PendingInput } from './queue.ts'
+import { cancelQueued, deliverQueued, enqueueInput, hydrateQueue, isNote, promoteQueued, promptFields, queuedItems, showAutomationPrompt, type PendingInput } from './queue.ts'
 
 export type Turn = {
   startedAt: number
@@ -496,6 +496,7 @@ function applyOpencode({ draft, event, prefs, emit }: Context & { event: V2Event
   if (btw) return btw === sessionId ? applyBtw({ draft, emit, event, btwId: btw }) : undefined
   if (event.type === 'session.inbox.enqueued' && event.data.item.type === 'synthetic') {
     const metadata = event.data.item.payload.metadata ?? {}
+    if (!child) showAutomationPrompt({ draft, emit, payload: event.data.item.payload })
     return finishShell({ draft, prefs, emit, metadata, label, render: !child?.background })
   }
   if (child) return applyChild({ draft, prefs, emit, event, child })

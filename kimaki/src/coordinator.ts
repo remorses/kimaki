@@ -29,6 +29,7 @@
 
 import { DiscordAPIError, Routes } from 'discord.js'
 
+import { readRunMarker } from './automations.ts'
 import { isCoordinatorChannel, oc, projectOf, readMarker, type Bot } from './bot.ts'
 import { DiscordError } from './errors.ts'
 import type { RunEnded } from './event-loop.ts'
@@ -36,7 +37,7 @@ import { createLogger } from './logger.ts'
 import { IDLE_REPLY } from './plugin/coordinator.ts'
 import type { Sender } from './prompt.ts'
 import type { Route } from './routes.ts'
-import { finalAnswer, followedThread, formatDuration, formatTokens, readersNotice, sessionUsage, type Message, type ThreadReaders } from './session-events.ts'
+import { finalAnswer, followedThread, formatDuration, formatTokens, isRunPrompt, readersNotice, sessionUsage, type Message, type ThreadReaders } from './session-events.ts'
 import { escapeAttribute, localTimestamp } from './system-prompt.ts'
 
 const logger = createLogger('COORDINATOR')
@@ -60,15 +61,15 @@ async function lastRunMessages(bot: Bot, sessionId: string) {
     if (result instanceof Error) return result
     messages.push(...result.data)
     cursor = result.cursor.next ?? undefined
-    if (!cursor || result.data.some((message) => message.type === 'user')) break
+    if (!cursor || result.data.some(isRunPrompt)) break
   }
   return messages.reverse()
 }
 
 // Who sent the run's prompt, from its metadata (prompt.ts): `kimaki send`, a
-// routine or a sleep wake. Null when a person typed it.
+// routine or a sleep wake. Null when a person typed it, or for an automation.
 function runSender(messages: readonly Message[]): Sender | null {
-  const prompt = messages.findLast((message) => message.type === 'user')
+  const prompt = messages.findLast(isRunPrompt)
   if (prompt?.type !== 'user') return null
   const sender: unknown = prompt.metadata?.['sender']
   if (!sender || typeof sender !== 'object') return null
@@ -184,6 +185,8 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   const state = run.error ? 'error' : 'completed'
   const title = info.title || 'Untitled'
   const routine = marker?.task ? ` routine="#${marker.task.id}"` : ''
+  const automationRun = readRunMarker({ sessionId: run.sessionId, metadata: info.metadata })
+  const automation = automationRun ? ` automation="${escapeAttribute(automationRun.name)}"` : ''
   const stats = await usageAttributes(bot, { directory: info.location.directory, messages })
   const prompted = sentBy !== null
   const followed = run.error ? null : followedThread(info.metadata)
@@ -197,7 +200,7 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
   // Only a failure, or an answer the user has not seen, needs a coordinator turn now.
   const wake = run.error !== null || (!shown && (prompted || left))
   const answered = prompted || left
-  const open = `<session-finished sessionID="${run.sessionId}" threadID="${run.threadId}" state="${state}" title="${escapeAttribute(title)}"${routine}${stats} prompt="${prompted ? 'yours' : 'other'}" wake="${wake}">`
+  const open = `<session-finished sessionID="${run.sessionId}" threadID="${run.threadId}" state="${state}" title="${escapeAttribute(title)}"${routine}${automation}${stats} prompt="${prompted ? 'yours' : 'other'}" wake="${wake}">`
   const text = [
     open,
     // A run the coordinator did not ask for has no answer here: its prompt already reached the
@@ -209,7 +212,9 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
       : left
         ? notice
         : !prompted
-          ? `You did not prompt this run and it did not wake you: the user saw its answer in the thread. Read the session only when it changes what you do next, for example a step you planned after it.`
+          ? automationRun
+            ? `An automation started this run and it did not wake you. The run tells the user itself when something matters. Read the session only when it changes what you do next.`
+            : `You did not prompt this run and it did not wake you: the user saw its answer in the thread. Read the session only when it changes what you do next, for example a step you planned after it.`
           : shown
             ? `${notice}\nThis note did not wake you. Check it against the goal when it matters for what you do next.`
             : `The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#${run.threadId}> once. Otherwise reply exactly ${IDLE_REPLY}.`,

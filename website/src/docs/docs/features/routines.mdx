@@ -29,6 +29,8 @@ All scheduling is in **UTC**. One-time dates must end with `Z`, and cron express
 
 The **Kimaki bot must run** on the machine that owns the channel. It stores the routine in its SQLite database and checks for due routines about every 5 seconds. If a cron routine misses runs while the bot is off, it runs once when the bot starts again.
 
+To start an agent on an **event** instead of a schedule, for example a new error, see [Automations](./automations.mdx).
+
 With `--channel` (or `--project`), each run starts a **new thread**. With `--thread` (or `--session`), each run sends the prompt into that existing thread, shown as `» routine #N: <prompt>`.
 
 ## Flagship example: a morning email digest
