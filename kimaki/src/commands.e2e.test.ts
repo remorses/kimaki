@@ -75,7 +75,7 @@ test('the bot registers exactly the static and catalog commands in the guild', a
       "/abort: Stop the current run and clear the queue",
       "/accounts: Show saved OAuth logins: email, active account, fallback blocks, expired tokens",
       "/agent: Set the agent for this session or channel",
-      "/automation-cmd: create an automation, or list, pause, resume and delete this project's automations",
+      "/automation-cmd: create an automation, or list, update, pause, resume and delete this project's automations",
       "/browser-skill: Use the in-app browser: open and read pages, click and fill forms, take screenshots, check console a",
       "/btw: Ask a side question: a fork answers here as a reply, the current run continues",
       "/build-agent: The default agent. Executes tools based on configured permissions.",

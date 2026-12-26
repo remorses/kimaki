@@ -5,12 +5,14 @@
 //
 // A new plain message interrupts the run (spec 9.1, corrected in section 20):
 //
-//   cancel pending questions ─▶ reject pending permissions ─▶ interrupt(resume: false)
+//   interrupt(resume: false) ─▶ cancel pending questions, reject pending permissions
 //     ─▶ prompt(steer)
 //
 // Interrupt first, then prompt: the new prompt's wake starts the next
 // execution with "input" scope, which runs queued items after it. The other
 // order (prompt, then interrupt with resume) parks queued items for good.
+// Interrupt also goes before cancelling a question: since OpenCode 2.6.5 a cancelled
+// question stops its own run a moment later, and that stop drops a prompt sent meanwhile.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -188,7 +190,7 @@ export async function cancelPendingUi(bot: Bot, { threadId, sessionId, signal }:
   const permissions = Object.entries(view.permissions).filter(([, request]) => owned(request)).map(([requestID, request]) =>
     oc(bot, 'permission.reply', (client) => client.permission.reply({ sessionID: request.sessionId, requestID, decision: 'reject' }, { signal })),
   )
-  // Settled meanwhile by someone else is fine: log and go on.
+  // Settled meanwhile, by the interrupt or someone else, is fine: log and go on.
   for (const result of await Promise.all([...forms, ...permissions])) {
     if (result instanceof Error) logger.warn(`cancel pending UI in ${threadId}`, result)
   }
@@ -197,6 +199,13 @@ export async function cancelPendingUi(bot: Bot, { threadId, sessionId, signal }:
 export async function interrupt(bot: Bot, sessionId: string): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
   const result = await oc(bot, 'session.interrupt', (client) => client.session.interrupt({ sessionID: sessionId, resume: false }))
   if (result instanceof Error) return result
+}
+
+// Ends the session's run and what it waits on, so a new prompt starts right after.
+async function stopRun(bot: Bot, { threadId, sessionId }: { threadId: string; sessionId: string }) {
+  const interrupted = await interrupt(bot, sessionId)
+  if (interrupted instanceof Error) return interrupted
+  return cancelPendingUi(bot, { threadId, sessionId })
 }
 
 // A plain message: it replaces whatever the session is doing.
@@ -215,10 +224,8 @@ export async function steer(
     sender?: Sender
   },
 ): Promise<OpenCodeUnavailableError | OpenCodeError | void> {
-  const cancelled = await cancelPendingUi(bot, { threadId: input.threadId, sessionId: input.sessionId })
-  if (cancelled instanceof Error) return cancelled
-  const interrupted = await interrupt(bot, input.sessionId)
-  if (interrupted instanceof Error) return interrupted
+  const stopped = await stopRun(bot, input)
+  if (stopped instanceof Error) return stopped
   return prompt(bot, { ...input, delivery: 'steer' })
 }
 
@@ -322,10 +329,8 @@ async function command(
     return steer(bot, { ...input, text: typed })
   }
   if (!route.queue) {
-    const cancelled = await cancelPendingUi(bot, { threadId: input.threadId, sessionId: input.sessionId })
-    if (cancelled instanceof Error) return cancelled
-    const interrupted = await interrupt(bot, input.sessionId)
-    if (interrupted instanceof Error) return interrupted
+    const stopped = await stopRun(bot, input)
+    if (stopped instanceof Error) return stopped
   }
   const { attached, attachments } = await splitPromptFiles(input.files)
   const block = attachmentsBlock(attachments)

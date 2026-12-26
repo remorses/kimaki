@@ -32,7 +32,7 @@ test('/login API key stores an OpenCode credential and makes its provider availa
     [
       "Anthropic",
       "OpenAI",
-      "Google",
+      "Gemini API key",
       "xAI (Grok)",
       "GitHub Copilot",
       "OpenRouter",
