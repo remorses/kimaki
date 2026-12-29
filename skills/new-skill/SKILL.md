@@ -167,15 +167,24 @@ Every SKILL.md starts with YAML frontmatter containing three required fields:
 name: skill-name
 repo: remorses/critique # owner/repo format, matching the GitHub repository
 description: >
-  One to three sentences explaining what this skill does and when to use it.
-  Start with a noun or verb phrase. Include trigger conditions so the agent
-  knows when to load this skill automatically.
+  One to three sentences that say when to load this skill: the tasks it
+  helps with and the words the user might say. Start with a noun or verb
+  phrase. No file names, commands or implementation details.
 ---
 ```
 
 - **name**: kebab-case identifier matching the folder name
 - **repo**: the GitHub repository that owns this skill in `owner/repo` format (e.g. `remorses/critique`). This lets users reinstall the skill later with `npx -y skills add owner/repo -g -y`. Always use the canonical source repository, not a synced copy or generated package path.
-- **description**: this is the most important field. The agent reads descriptions of all available skills and decides which to load based on this text. Be specific about when the skill applies. Include keywords the user might say.
+- **description**: this is the most important field. The agent reads descriptions of all available skills and decides which to load based on this text, before reading the body. Put the use cases and task examples in the description, not only in the body: what the skill helps find or do, when it applies, and keywords the user might say. A useful example buried in the body does not help the model load the skill.
+
+  **The description only says when to load the skill.** Every skill description is in the context of every session, even when the skill is never used, so each extra word costs tokens everywhere. Never put these in the description: file names (`cli.ts`, `sdk.ts`), commands, flags, output formats, how the skill works inside (endpoints, browser, auth), or the full feature list. Put them in the body, which the model reads only when it uses the skill.
+
+  ```yaml
+  description: >
+    Search, list and read the user's own ChatGPT conversations. Use when
+    the user asks what he discussed with ChatGPT, wants to find, export or
+    summarize ChatGPT chats, or shares a chatgpt.com/c/ link.
+  ```
 
 Good description example:
 ```yaml
@@ -227,6 +236,7 @@ There is no rigid template. Structure the content in whatever way communicates t
 - **Do not add HTML comments.** Skills are instructions, not generated files. Avoid comments like `<!-- Skill instructions for agents using ... -->`.
 - **Link repo files with full URLs.** A skill is loaded outside its repo (synced to `~/.config`, installed with `npx skills`, served from a website), so `docs/foo.md` or `src/bar.ts` points at nothing. If the project has a deployed docs site, link the page there; Holocron sites serve raw markdown when you add `.md` to a page URL (`https://example.com/docs/foo.md`). Otherwise use the raw GitHub URL: `https://raw.githubusercontent.com/owner/repo/main/docs/foo.md`. Relative paths are only for files shipped inside the skill folder itself.
 - **Never reference local machine paths or URLs.** No `/Users/<name>/...`, `~/Documents/...`, `file://` or `localhost` links to project files. They only exist on the author's machine. Use the GitHub URL (`https://github.com/owner/repo/blob/main/src/foo.ts`, or the raw URL for `curl`). Import code by npm package name (`import { X } from '@scope/pkg'`), never from an absolute source path. A `localhost` URL is fine only as a command the agent runs against its own dev server.
+- **Write reusable, general skills.** A skill must work for anyone who installs it, not only for the author. Never name the author or a specific user ("Tommy's chats", "his account"); write "the user". Never depend on the author's own setup: their accounts, machines, folders, or the dependencies installed in their config folder. Refer to files shipped with the skill as paths in the skill's own folder (`<this skill's folder>/cli.ts`), and list the npm packages its scripts need. Describe the general case: "works with whatever account is logged in", not the one account it was tested with.
 
 ## What makes a good skill
 
@@ -341,7 +351,7 @@ Notice both follow the same pattern: minimal frontmatter, clear title, actionabl
 
 Before saving a new skill:
 
-1. Does the **description** clearly state when to load this skill? Would an agent reading just the description know whether to load it?
+1. Does the **description** clearly state when to load this skill? Would an agent reading just the description know whether to load it? Does it contain only use cases and trigger words, with no file names, commands or implementation details?
 2. Does the **name** match the folder name?
 3. Does the **repo** field use `owner/repo` format pointing to the canonical GitHub repository?
 4. Does the skill **point at a single source of truth** (README curl URL or `--help` command) instead of duplicating docs inline?
@@ -349,3 +359,4 @@ Before saving a new skill:
 6. Are there **concrete code examples** for the main workflows?
 7. Did you capture the **gotchas** — the things that took trial and error to figure out?
 8. Are there **no local paths or URLs** (`/Users/...`, `~/...`, `file://`, `localhost`)? Repo files must be GitHub URLs, code imports must use the npm package name.
+9. Is the skill **general**? No author or user names, no personal accounts or machines, nothing that only works on the author's setup.
