@@ -21,7 +21,7 @@ const DISCORD_URL = 'https://discord.gg/qz3hapKcMM'
 
 export function HeroSection() {
   return (
-    <div className='relative isolate mt-10 mb-16 lg:mt-14 lg:mb-20 w-full'>
+    <div className='relative isolate mt-10 mb-16 lg:mt-14 lg:mb-20 py-8 lg:py-12 w-full'>
       <StradaBrowser />
       <HeroDither />
 

@@ -13,7 +13,7 @@
     "verify:slack-bridge": "tsx scripts/verify-slack-bridge.ts"
   },
   "dependencies": {
-    "@holocron.so/vite": "0.39.2",
+    "@holocron.so/vite": "0.39.3",
     "@slack/web-api": "^7.14.1",
     "@strada.sh/sdk": "^0.10.0",
     "better-auth": "^1.5.4",
