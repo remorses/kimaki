@@ -177,6 +177,8 @@ async function btwCommand(bot: Bot, interaction: ChatInputCommandInteraction, { 
   const text = interaction.options.getString('prompt', true).trim()
   const agent = interaction.options.getString('agent')?.trim() || undefined
   const author = authorOf(interaction)
+  // A reply to the echo waits until the btw owns it, else it would steer the root.
+  using hold = bot.features.ingress.holdThread(bot, conversation.id)
   const reply = await replyWithEcho(interaction, { author, text })
   if (reply instanceof Error) return replyError(interaction, reply)
   const result = await askBtw(bot, { source: conversation, sessionId, text, author, messageId: reply.id, agent })
