@@ -87,7 +87,7 @@ test('session command, named fork, and resume without a channel use the session 
     -# *main ⋅ Ns ⋅ deterministic-v2*
     -# » **CLI:** /review focus --focus security
     reviewed with passthrough
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect((await twin.discord.thread(forked.threadId).getChannel())?.name).toBe('named fork')
   expect(resumed.sessionId).toBe(source.sessionId)

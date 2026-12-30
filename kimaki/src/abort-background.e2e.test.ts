@@ -110,7 +110,7 @@ test('CLI abort of a btw stops its shells without stopping the root; slash abort
     --- from: assistant (TestBot)
     New work runs
     Root was not aborted
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect(stopped).not.toBeInstanceOf(Error)
   expect((await client.shell.list({ location })).data.some((shell) => shell.id === first.data.id)).toBe(false)
@@ -156,7 +156,7 @@ test('/abort cancels detached Code Mode work before its result can wake the idle
     -# ┣ execute _Wait for controlled background result_
 
     Background work started
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     -# Request **aborted**"
   `)
   // The job, its pending notice and its execution are all gone at the acknowledgement.
@@ -198,7 +198,7 @@ test('/abort discovers a background child outside the rendered view and leaves a
     -# ┣ general **Background verification** (background)
 
     Child work started
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ 1 bg task*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ 1 bg task*
     -# Request **aborted**"
   `)
   expect((await client.session.active())[child.id]).toBeUndefined()
@@ -240,7 +240,7 @@ test('/abort stops shells in an older cwd, skips a deleted btw and keeps Kimaki 
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Cleanup ready
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     after-abort-marker. btw
     --- from: assistant (TestBot)

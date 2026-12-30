@@ -112,7 +112,7 @@ test('a question blocking a queued prompt expires after 10 minutes and the queue
     [reply to tommy: Then do this queued-after. queue]
     -# Queued message sent
     working on the queued message
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   // The model read the expiry as the question's error, then the queued prompt, in one run.
   const request = server.model.requests.findLast((item) => item.latestUserText.includes('queued-after'))

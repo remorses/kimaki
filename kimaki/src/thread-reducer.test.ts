@@ -472,16 +472,16 @@ test('coordinator: a prompt reply goes to its Discord message, a queued one gets
       "[react 102] +⏳",
       "[react 103] +⏳",
       "[reply to 101] Done.",
-      "[silent] -# *main ⋅ 10s ⋅ 20k tok ⋅ gpt-6-luna#low*",
+      "[silent] -# *main ⋅ 10s ⋅ 20k ⋅ gpt-6-luna#low*",
       "[react 102] -⏳",
       "[reply to 102] -# Queued message sent",
       "apple",
-      "[silent] -# *main ⋅ 2s ⋅ 20k tok ⋅ gpt-6-luna#low*",
+      "[silent] -# *main ⋅ 2s ⋅ 20k ⋅ gpt-6-luna#low*",
       "[react 103] -⏳",
       "[reply to 103] -# Queued message sent",
       "cherry",
       "[typing off]",
-      "-# *main ⋅ 2s ⋅ 20k tok ⋅ gpt-6-luna#low*",
+      "-# *main ⋅ 2s ⋅ 20k ⋅ gpt-6-luna#low*",
     ]
   `)
   // A coordinator that starts a worker answers IDLE: the queued prompt still shows that it started.

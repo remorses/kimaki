@@ -299,7 +299,7 @@ const TOMMY: DiscordUser = { name: 'Tommy', color: '#5865f2' }
 const SARA: DiscordUser = { name: 'Sara', color: '#eb459e' }
 const KIMAKI: DiscordUser = { name: 'Kimaki', color: '#5865f2', avatar: '/logo.jpeg', bot: true }
 
-const footer = (duration: string, tokens: string) => `-# *${duration} ⋅ ${tokens} tok ⋅ claude-opus-4-6*`
+const footer = (duration: string, tokens: string) => `-# *${duration} ⋅ ${tokens} ⋅ claude-opus-4-6*`
 
 // --- mock screenshots of pricing directions, drawn in HTML ---
 

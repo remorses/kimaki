@@ -112,13 +112,13 @@ test('. queue in a busy coordinator: each queued message gets a reply when it st
     --- from: assistant (TestBot)
     [reply to tommy: First a long one slow-marker]
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to tommy: Start a worker queued-idle. queue]
     -# Queued message sent
     [reply to tommy: Then answer queued-two. queue]
     -# Queued message sent
     queued two ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const messages = await twin.discord.channel(twin.channelId).getMessages()
   const sent = messages.filter((message) => message.content === '-# Queued message sent')
@@ -147,11 +147,11 @@ test('/queue and /clear-queue in a coordinator', async () => {
     -# » Slash queued-one
     [reply to tommy: Slash queue here slow-marker]
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to TestBot: -# » **tommy:** Slash queued-two]
     -# Queued message sent
     queued two ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 
@@ -171,7 +171,7 @@ test('deleting a queued coordinator message removes it from the queue', async ()
     --- from: assistant (TestBot)
     [reply to tommy: Delete in coordinator slow-marker]
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 
@@ -193,15 +193,15 @@ test('kimaki send . queue and a TUI prompt queued on the coordinator show their 
     -# » **user:** From the TUI queued-two
     [reply to tommy: Other sources slow-marker]
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to TestBot: -# » **CLI:** From the CLI queued-one]
     -# Queued message sent
     queued one ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to TestBot: -# » **user:** From the TUI queued-two]
     -# Queued message sent
     queued two ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 
@@ -222,11 +222,11 @@ test('a plain message in a busy coordinator runs first, then the queued one gets
     --- from: assistant (TestBot)
     [reply to tommy: Right now steer-marker]
     steer ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to tommy: Afterwards queued-one. queue]
     -# Queued message sent
     queued one ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 
@@ -259,6 +259,6 @@ test('. queue on an idle coordinator runs at once: the answer replies to the mes
     --- from: assistant (TestBot)
     [reply to tommy: Nothing waits idle-marker. queue]
     idle ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })

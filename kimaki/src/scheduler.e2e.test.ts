@@ -199,10 +199,10 @@ test('a . queue routine with --allow-concurrency that fires while its thread is 
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# » **routine #8:** Report when done
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to TestBot: -# » **routine #8:** Report when done]
     -# Queued message sent
     report ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })

@@ -110,9 +110,9 @@ test('a user who left a followed thread: the next note wakes the coordinator wit
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     -# Coordinator mode is on: this channel is one session that starts and manages project threads for you. Use /new-session for a thread without it. Turn it off with /toggle-coordinator or start kimaki with \`--coordinator false\`.
     Hello from the coordinator.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     Reported the job to the user.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const note = (await coordinatorNotes(root)).history.filter(isNoteOf(worker.threadId)).at(-1) ?? ''
   expect(stable(note, worker.threadId)).toMatchInlineSnapshot(`

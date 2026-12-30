@@ -152,9 +152,9 @@ export function contextPercent({ tokens, limit }: { tokens: number; limit: numbe
   return tokens > 0 && limit !== null && limit > 0 ? Math.round((tokens / limit) * 100) : null
 }
 
-// Nearest 10k, at least 10k: `410k tok`.
+// Nearest 10k, at least 10k: `410k`.
 function formatContextTokens(tokens: number): string {
-  return `${Math.max(1, Math.round(tokens / 10_000)) * 10}k tok`
+  return `${Math.max(1, Math.round(tokens / 10_000)) * 10}k`
 }
 
 // The folder, branch and agent only show when they differ from the defaults.

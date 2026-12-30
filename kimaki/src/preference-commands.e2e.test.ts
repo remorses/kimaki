@@ -366,12 +366,12 @@ test('/verbosity applies to running sessions of the channel at once', async () =
     -# ┣ shell _Say hi_
 
     tools done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     Again tools-marker
     --- from: assistant (TestBot)
     tools done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect(await discord.channel(channelId).text()).toMatchInlineSnapshot(`
     "--- from: user (tommy)

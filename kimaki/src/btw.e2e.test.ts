@@ -116,7 +116,7 @@ test('. btw answers as a reply in the same thread while the run continues; repli
     [reply to tommy: What is 2+2 side-marker. btw]
     side answer
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     [reply to TestBot: side answer]
     And 3+3 follow-marker
@@ -133,7 +133,7 @@ test('. btw answers as a reply in the same thread while the run continues; repli
     Back to work main-marker
     --- from: assistant (TestBot)
     main answer
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect((await discord.channel(channelId).getThreads()).length).toBe(threads)
   const btw = await btwSessionOf(source.id)
@@ -186,14 +186,14 @@ test('. fork forks into a new thread while the source run continues', async () =
     --- from: assistant (TestBot)
     -# Session forked! Continue in <#THREAD>
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect(hideIds(await discord.thread(fork.id).text())).toMatchInlineSnapshot(`
     "--- from: assistant (TestBot)
     -# Reusing context from <#THREAD>
     -# » **tommy:** Add a logout test fork-marker
     fork answer
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const row = await bot.db.query.thread_sessions.findFirst({ where: { thread_id: fork.id } })
   // The plugin only exports KIMAKI_TOOL_CALL to shells when the marker has the CLI context,

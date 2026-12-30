@@ -104,7 +104,7 @@ test('/<agent>-agent with a prompt starts a thread with that agent; the coordina
     -# » **tommy:** Think slash-agent-marker
     -# *using deterministic-provider/deterministic-thinker ⋅ thinker*
     slash agent ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-thinker ⋅ thinker*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-thinker ⋅ thinker*"
   `)
   expect(await coordinator()).toEqual(initial)
 })
@@ -118,7 +118,7 @@ test('a spoken agent starts a thread with that agent; the coordinator keeps its 
     -# » **tommy:** Think voice-agent-marker
     -# *using deterministic-provider/deterministic-thinker ⋅ thinker*
     voice agent ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-thinker ⋅ thinker*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-thinker ⋅ thinker*"
   `)
   expect(await coordinator()).toEqual(initial)
 })
@@ -141,7 +141,7 @@ test('kimaki send --agent --model to the coordinator keeps its agent and model',
     Again hello-marker
     --- from: assistant (TestBot)
     hello
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect(await coordinator()).toEqual(initial)
 })
@@ -165,7 +165,7 @@ test('/<agent>-agent without a prompt switches the coordinator agent and starts 
     Think empty-agent-marker
     --- from: assistant (TestBot)
     empty agent ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-thinker ⋅ thinker*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-thinker ⋅ thinker*"
   `)
   expect((await discord.channel(channelId).getThreads()).length).toBe(threads)
   expect(await coordinator()).toEqual({ agent: 'thinker', model: 'deterministic-thinker' })

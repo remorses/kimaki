@@ -135,10 +135,10 @@ test('a woken coordinator replies to the older request it reports on, also when 
     --- from: assistant (TestBot)
     [reply to tommy: Unrelated question other-marker]
     other ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to tommy: Fix the login ask-marker]
     Fixed the login.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 
@@ -158,7 +158,7 @@ test('one text with two tags answers two older requests with two replies', async
     zod is bumped.
     [reply to tommy: Fix the typo ask-marker]
     The typo is fixed.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 
@@ -199,7 +199,7 @@ test('every text of a turn without a tag replies to the prompt, also after a too
     -# ┣ shell _Print hi_
     [reply to tommy: Check the logs steps-marker]
     The logs are clean.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 

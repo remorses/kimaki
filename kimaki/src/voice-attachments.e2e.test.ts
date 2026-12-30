@@ -134,7 +134,7 @@ test('image and text attachments reach the model as files', async () => {
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     I see an image
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const sessionId = bot.store.getState().roots[thread.id]!
   const messages = await (await server.client()).message.list({ sessionID: sessionId })
@@ -163,7 +163,7 @@ test('voice in a channel starts a session with the transcription and the spoken 
     -# » **tommy:** Plan the refactor voice-plan
     -# *using deterministic-provider/deterministic-v2 ⋅ plan*
     voice plan ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ plan*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ plan*"
   `)
 })
 
@@ -181,14 +181,14 @@ test('a text sent while a voice message is transcribed waits for it', async () =
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     order start ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     [attachment: voice-message.ogg]
     Typed second order-text
     --- from: assistant (TestBot)
     -# » **tommy:** Spoken first order-voice
     order text ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const sessionId = bot.store.getState().roots[thread.id]!
   const messages = await (await server.client()).message.list({ sessionID: sessionId, order: 'asc' })
@@ -219,14 +219,14 @@ test('a long voice transcript is echoed in full over several messages, in a chan
     -# <w415..w449>
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     voice steer ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     [attachment: voice-message.ogg]
     --- from: assistant (TestBot)
     -# » **tommy:** Long voice-steer <w0..w414>
     -# <w415..w449>
     voice steer ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const echoed = (await twin.discord.thread(thread.id).getMessages()).map((message) => message.content).filter((content) => /\bw\d/.test(content))
   expect(echoed.join(' ').replaceAll('-# ', '')).toBe(`» **tommy:** ${transcription} » **tommy:** ${transcription}`)
@@ -251,7 +251,7 @@ test('uploaded audio files with odd Discord media types are transcribed', async 
     -# » **tommy:** From m4a voice-steer
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     voice steer ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect([m4a.name, mp3.name]).toMatchInlineSnapshot(`
     [
@@ -312,11 +312,11 @@ test('voice in a busy thread: queue waits, fork forks, new-session starts a thre
     [reply to tommy: ]
     -# Started a new session in <#THREAD>
     slow-done
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     [reply to tommy: ]
     -# Queued message sent
     voice queue ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect([fork.name, fresh.name]).toMatchInlineSnapshot(`
     [
@@ -329,14 +329,14 @@ test('voice in a busy thread: queue waits, fork forks, new-session starts a thre
     -# Reusing context from <#THREAD>
     -# » **tommy:** Side voice-fork
     voice fork ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect(hide(await twin.discord.thread(fresh.id).text())).toMatchInlineSnapshot(`
     "--- from: assistant (TestBot)
     -# » **tommy:** Fresh start voice-new
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     voice new session ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   // The transcription request offers btw, fork and queue only inside a session thread.
   expect(gemini.requests.slice(before).map((request) => request.routes)).toMatchInlineSnapshot(`
@@ -386,7 +386,7 @@ test('a "retranscribe" reply handles a voice message sent while the bot was down
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     order start ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     [attachment: voice-message.ogg]
     [reply to tommy: ]
@@ -395,17 +395,17 @@ test('a "retranscribe" reply handles a voice message sent while the bot was down
     [reply to tommy: ]
     -# » **tommy:** Missed note voice-steer
     voice steer ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     Typed order-text
     --- from: assistant (TestBot)
     order text ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     [reply to tommy: Typed order-text]
     retranscribe
     --- from: assistant (TestBot)
     order start ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })

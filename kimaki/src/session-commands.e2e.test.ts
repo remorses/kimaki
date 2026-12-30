@@ -142,7 +142,7 @@ test('/new-session starts a thread with attached files and an agent', async () =
     -# Files: notes.txt
     -# *using deterministic-provider/deterministic-v2 ⋅ plan*
     saw the file
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ plan*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ plan*"
   `)
   // A slash command thread has no start message: the user must be added explicitly.
   expect(await discord.channel(thread.id).getMemberIds()).toContain(TEST_USER_ID)
@@ -172,7 +172,7 @@ test('/new-session opens a thread and accepts its first message while OpenCode i
     -# Send a message to start working.
     -# *using deterministic-provider/deterministic-v2 ⋅ plan*
     started on the first message
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ plan*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ plan*"
   `)
   expect(thread.name).toBe('Kimaki session')
   expect(server.model.requests.find(({ latestUserText }) => latestUserText.includes('Go empty-marker'))?.raw)
@@ -211,10 +211,10 @@ test('/resume binds an existing session to a new thread and moves the binding', 
     Go on resumed-marker
     --- from: assistant (TestBot)
     resumed answer
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     -# » **user:** Back in the TUI tui-marker
     tui answer
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 
   // Resuming again moves the session: the old thread stops following it.
@@ -259,7 +259,7 @@ test('/fork forks before a user message into a new thread', async () => {
     Check fork-check
     --- from: assistant (TestBot)
     fork has only the first message
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect(hide(await discord.thread(source.id).text())).toMatchInlineSnapshot(`
     "--- from: user (tommy)
@@ -267,12 +267,12 @@ test('/fork forks before a user message into a new thread', async () => {
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     first answer
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     --- from: user (tommy)
     Then second-marker
     --- from: assistant (TestBot)
     second answer
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     Session forked! Continue in <#THREAD>"
   `)
 })
@@ -323,7 +323,7 @@ test('/fork-subagent forks a subagent session into a new thread', async () => {
     More child-followup
     --- from: assistant (TestBot)
     child fork continues
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ general*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ general*"
   `)
 })
 

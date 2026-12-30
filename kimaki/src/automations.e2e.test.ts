@@ -167,7 +167,7 @@ test('a run opens its own thread, a reply continues it, and the coordinator gets
     And now? reply-marker
     --- from: assistant (TestBot)
     Continued the run.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ general*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ general*"
   `)
   expect((await threads()).find((thread) => thread.id === threadId)?.name).toBe('Strada errors')
   expect(await discord.channel(channelId).text()).toBe(before)
@@ -209,7 +209,7 @@ test('an MCP event starts a run in a new thread, named after the event', async (
     -# ┗ prompt: Explain the error event-run-marker
     -# *using deterministic-provider/deterministic-v2 ⋅ general*
     x is never set in checkout.ts.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ general*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ general*"
   `)
   expect(thread.name).toMatchInlineSnapshot(`"New errors: TypeError: x is undefined"`)
   await waitForFooter({ discord, threadId: channelId, count: 2 })
@@ -232,7 +232,7 @@ test('an MCP event wakes an existing thread and shows what triggered it', async 
     -# ┣ execute _Create the error automation_
 
     The automation is active.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     -# ◼︎ automation *strada-website errors* triggered by errors/issue.alert
     -# ┣ **Regression: TypeError is back**
     -# ┣ org: Personal ⋅ project: strada-website ⋅ reason: regression
@@ -241,7 +241,7 @@ test('an MCP event wakes an existing thread and shows what triggered it', async 
     -# ┣ shell _Read the issue_
 
     The error came back because of a dependency. The fix is ready to deploy, <@200000000000000001>.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect((await threads()).length).toBe(existing.size + 1)
 })
@@ -256,7 +256,7 @@ test('an automation without its own target shows its prompt line in the session 
     "-# ◼︎ automation *Check here* triggered by hand
     -# ┗ prompt: same-session-marker
     Checked in the same session.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   expect(await threads()).toHaveLength(count)
 })
@@ -316,7 +316,7 @@ test('/abort in the owner conversation leaves a run alone, /abort in its thread 
     -# ┗ prompt: slow-marker
     -# *using deterministic-provider/deterministic-v2 ⋅ general*
     The run was not aborted.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ general*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ general*
     -# Request **aborted**"
   `)
 })
@@ -373,7 +373,7 @@ test('runs that ended while the bot was down get one thread on start, and none o
     Go on reply-marker
     --- from: assistant (TestBot)
     Continued the run.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2 ⋅ general*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2 ⋅ general*"
   `)
   expect(await threads()).toHaveLength(count + 1)
 }, 40_000)
@@ -425,7 +425,7 @@ test('a question asked while the bot is down adds the user on the next start', a
     -# ┗ prompt: reply-marker
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     Continued the run.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     **Revert**
     Revert it?"
   `)

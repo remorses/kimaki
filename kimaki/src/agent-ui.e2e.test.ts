@@ -75,14 +75,14 @@ test('agent shim shows buttons after text and a click resumes the real session',
     -# clicked "Proceed"
 
     Buttons shown.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     -# $ printf synthetic
     \`\`\`
     synthetic
     \`\`\`
     -# » **CLI note:** button note
     Proceed accepted.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const messages = await twin.discord.thread(threadId).getMessages()
   expect(messages.findIndex((message) => message.content.includes('Choose the next action.'))).toBeLessThan(messages.findIndex((message) => message.id === shown.message.id))
@@ -107,7 +107,7 @@ test('native file upload modal returns local paths to the agent shell', async ()
     Uploaded 1 file(s)
 
     Upload received.
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
   const dirs = fs.readdirSync(`${server.projectDirectory}/uploads`)
   expect(fs.readFileSync(`${server.projectDirectory}/uploads/${dirs[0]}/0-logo.txt`, 'utf8')).toBe('logo')

@@ -93,7 +93,7 @@ Looking at the test first.                            ◀── text, full width
 -# ┣ bash _pnpm test login_                           ◀── tool part, subtext
 -# ◼︎ *login.test.ts* (+4-2)                            ◀── file edit
 The test raced the session cookie. I await it now.    ◀── final text, full width
--# *kimakivoice ⋅ main ⋅ 2m 30s ⋅ 410k tok ⋅ claude-opus-4-6*   ◀── footer
+-# *kimakivoice ⋅ main ⋅ 2m 30s ⋅ 410k ⋅ claude-opus-4-6*   ◀── footer
 ```
 
 ### Things the user can do inside a thread
@@ -867,7 +867,7 @@ tool). No lookahead, no edits, no message map.
 ### 7.4 Footer
 
 ```
--# *kimakivoice ⋅ main ⋅ 2m 30s ⋅ 410k tok ⋅ claude-opus-4-6 ⋅ plan*
+-# *kimakivoice ⋅ main ⋅ 2m 30s ⋅ 410k ⋅ claude-opus-4-6 ⋅ plan*
 ```
 
 folder ⋅ branch ⋅ turn duration ⋅ context % (rounded) ⋅ model ⋅ agent (omitted for

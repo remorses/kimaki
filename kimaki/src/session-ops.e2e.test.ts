@@ -106,7 +106,7 @@ test('/diff with a clean working tree and /context-usage after a turn', async ()
     --- from: assistant (TestBot)
     -# *using deterministic-provider/deterministic-v2 ⋅ build*
     counted
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     No changes to show
     **Context usage:** 0%, 2 / 200,000 tokens
     **Model:** deterministic-provider/deterministic-v2
@@ -140,7 +140,7 @@ test('/context-usage while the model thinks shows the run and what it does', asy
     **Status:** running for Ns, thinking for Ns
     **Last activity:** Ns ago, thinking
     thought it through
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })
 
@@ -213,7 +213,7 @@ test('/undo hides the last turn but keeps its files, /redo restores the turn', a
     -# ◼︎ write *undo.txt* (2 lines)
 
     wrote undo.txt
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
     -# Undone - removed the last turn from the session. File changes were kept
     -# Restored - session fully back to its previous state
     -# Nothing to redo - no previous undo found"
