@@ -15,7 +15,7 @@
 import { Credential, Integration, Model, Plugin, type Provider } from '@opencode/plugin'
 import type { ConnectionInfo } from '@opencode/client'
 import { assignSlugs, resolveSlug, updateAliases, type Aliases, type Bot } from './bots.ts'
-import { createAgent, createGrokBotClient, jwtClaims, listAgents, pollLogin, readDesktopLogin, refreshLogin, startLogin, type GrokBotClient } from './grok-bot.ts'
+import { GrokBotClient, jwtClaims, pollLogin, readDesktopLogin, refreshLogin, startLogin } from './grok-bot.ts'
 import { createMuter, GrokBotLanguageModel, KIND_HEADER, PROVIDER_ID } from './language-model.ts'
 
 export * from './bots.ts'
@@ -111,8 +111,8 @@ export default Plugin.define({
       const existing = clients.get(account)
       if (existing) return { account, client: existing }
       const client = accessToken
-        ? createGrokBotClient({ token: async () => ({ accessToken: tokens.get(account) ?? accessToken, teamId: null }) })
-        : createGrokBotClient({ token: readDesktopLogin })
+        ? new GrokBotClient(async () => ({ accessToken: tokens.get(account) ?? accessToken, teamId: null }))
+        : new GrokBotClient(readDesktopLogin)
       clients.set(account, client)
       return { account, client }
     }
@@ -157,7 +157,7 @@ export default Plugin.define({
     // Two turns on a new slug must create one bot, not two.
     const creating = new Map<string, Promise<string | Error>>()
     const resolveBot = async ({ account, client, slug, signal }: { account: string; client: GrokBotClient; slug: string; signal: AbortSignal }) => {
-      const bots = await listAgents({ client, signal })
+      const bots = await client.listAgents({ signal })
       if (bots instanceof Error) return bots
       // A model only listed in opencode.json creates its bot under the configured name.
       const models = await ctx.model.list().catch(() => null)
@@ -167,7 +167,7 @@ export default Plugin.define({
       const key = `${account}\n${slug}`
       const pending =
         creating.get(key) ??
-        createAgent({ client, name: resolution.name, signal }).finally(() => {
+        client.createAgent({ name: resolution.name, signal }).finally(() => {
           creating.delete(key)
           refreshInBackground()
         })
@@ -219,7 +219,7 @@ export default Plugin.define({
       if (!connection) return
       const credential = await ctx.integration.connection.resolve(connection).catch(() => undefined)
       const { account, client } = clientFor(credential?.type === 'oauth' ? credential.access : undefined)
-      const bots = await listAgents({ client, signal: AbortSignal.timeout(LIST_TIMEOUT_MS) })
+      const bots = await client.listAgents({ signal: AbortSignal.timeout(LIST_TIMEOUT_MS) })
       // Another account may have become active while this one listed its bots.
       const active = await ctx.integration.connection.active(PROVIDER_ID).catch(() => undefined)
       if (JSON.stringify(active) !== JSON.stringify(connection)) return

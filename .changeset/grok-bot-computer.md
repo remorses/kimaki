@@ -5,14 +5,14 @@
 Expose the Grok Bot client at `@kimaki/plugin-grok-bot/sdk`. Use `computerState()` to check the shared computer without waking it and `wakeComputer()` to request a wake without sending a chat message.
 
 ```ts
-import { createGrokBotClient, computerState, wakeComputer } from '@kimaki/plugin-grok-bot/sdk'
+import { GrokBotClient } from '@kimaki/plugin-grok-bot/sdk'
 
-const client = createGrokBotClient({ token: async () => ({ accessToken, teamId: null }) })
+const client = new GrokBotClient({ accessToken })
 const signal = AbortSignal.timeout(30_000)
-const state = await computerState({ client, signal })
+const state = await client.computerState({ signal })
 if (state instanceof Error) throw state
 if (state === 'hibernated') {
-  const result = await wakeComputer({ client, signal })
+  const result = await client.wakeComputer({ signal })
   if (result instanceof Error) throw result
   console.log(result)
 }

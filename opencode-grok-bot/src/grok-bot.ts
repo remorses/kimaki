@@ -137,7 +137,7 @@ async function readKeychainPassword({ signal }: { signal: AbortSignal }) {
   return keychainPassword
 }
 
-export type Login = { accessToken: string; teamId: string | null }
+export type Login = { accessToken: string; teamId?: string | null }
 export type TokenSource = (input: { signal: AbortSignal }) => Promise<Login | GrokBotAuthError | GrokBotAbortError>
 
 export function jwtClaims(token: string) {
@@ -227,10 +227,64 @@ function sleep({ ms, signal }: { ms: number; signal: AbortSignal }) {
   })
 }
 
-export function createGrokBotClient({ token }: { token: TokenSource }) {
+// Where a file the bot sent is saved on this computer, or null for URLs that are not bot files.
+export function downloadPath({ url, name }: { url: string; name: string }) {
+  const hash = BOT_FILE_URL.exec(url)?.[1]
+  if (!hash) return null
+  const dir = process.env.GROK_BOT_DOWNLOAD_DIR || path.join(os.homedir(), 'Downloads', 'grok-bot')
+  const base = path.basename(name.replaceAll('\\', '/')).replaceAll('\0', '')
+  const file = base && base !== '.' && base !== '..' ? base : path.basename(new URL(url).pathname)
+  return path.join(dir, hash.slice(0, DOWNLOAD_HASH_CHARS), file)
+}
+
+function computerRunState({ method, state }: { method: string; state: string | undefined }) {
+  switch (state) {
+    case 'SAND_BOX_RUN_STATE_ABSENT': return 'absent' as const
+    case 'SAND_BOX_RUN_STATE_HIBERNATED': return 'hibernated' as const
+    case 'SAND_BOX_RUN_STATE_STARTING': return 'starting' as const
+    case 'SAND_BOX_RUN_STATE_RUNNING': return 'running' as const
+    default: return new GrokBotRequestError({ method, reason: 'unrecognized computer state' })
+  }
+}
+
+// Bot IDs are the UUID `agentId`, not the numeric `id` of GrokBotAgent.
+type ServerAgent = { agentId?: string; name?: string; kind?: string; createdAtMs?: string }
+const AGENT_KIND_ROOM = 'GROK_BOT_AGENT_KIND_ROOM'
+
+type Refusal = { failureCode?: string; message?: string }
+
+function refused({ method, refusal }: { method: string; refusal: Refusal }) {
+  return new GrokBotRequestError({ method, reason: refusal.message || refusal.failureCode || 'the bot refused it' })
+}
+
+const DELIVERED = new Set(['GROK_BOT_USER_MESSAGE_DELIVERY_ACCEPTED_BOX', 'GROK_BOT_USER_MESSAGE_DELIVERY_ACCEPTED_TEMPORAL', 'GROK_BOT_USER_MESSAGE_DELIVERY_DUPLICATE'])
+
+// Per-bot notification settings of GrokBotAgentClientState. `notifyOnUpdatesEnabled: false` is the
+// app's mute: no desktop notification and no dock badge for that bot (Chr and xZ in main-app.cjs).
+// `notificationsEnabled` has no desktop control; it is muted too in case push uses it.
+export type NotifySettings = { notificationsEnabled: boolean; notifyOnUpdatesEnabled: boolean }
+
+// Each row's body is the entry JSON the app renders; `seq` is the row's place in the chat.
+type TranscriptRow = { seq?: string; body?: string; bodyOmitted?: boolean }
+
+type ServerLiveState = {
+  isRunning?: boolean
+  isComposingMessage?: boolean
+  activity?: LiveState['activity']
+  awaiting?: unknown
+  lastTurnSettlement?: { turnId?: string; outcome?: string; settledAtMs?: string }
+}
+
+export class GrokBotClient {
+  readonly #token: TokenSource
+
+  constructor(login: Login | TokenSource) {
+    this.#token = typeof login === 'function' ? login : async () => login
+  }
+
   // One Connect JSON call to GrokBotService.
-  async function call<T>({ method, body, signal }: { method: string; body: object; signal: AbortSignal }): Promise<T | GrokBotAuthError | GrokBotRequestError | GrokBotAbortError> {
-    const login = await token({ signal })
+  async call<T>({ method, body, signal }: { method: string; body: object; signal: AbortSignal }): Promise<T | GrokBotAuthError | GrokBotRequestError | GrokBotAbortError> {
+    const login = await this.#token({ signal })
     if (login instanceof Error) return login
     const response = await fetch(`${BACKEND_URL}${GROK_BOT_SERVICE_PATH}/${method}`, {
       method: 'POST',
@@ -261,7 +315,7 @@ export function createGrokBotClient({ token }: { token: TokenSource }) {
 
   // Reads a bot file from the account storage, so it works while the box sleeps. An existing
   // `file` is kept: the folder name comes from the content hash.
-  async function download({ url, file, signal }: { url: string; file: string; signal: AbortSignal }) {
+  async download({ url, file, signal }: { url: string; file: string; signal: AbortSignal }) {
     if (fs.existsSync(file)) return null
     const part = `${file}.${crypto.randomUUID()}.part`
     const opened = await fs.promises
@@ -271,7 +325,7 @@ export function createGrokBotClient({ token }: { token: TokenSource }) {
     if (opened instanceof Error) return opened
     const copied = await (async () => {
       for (let offset = 0; ; ) {
-        const chunk = await call<{ data?: string; totalSize?: string }>({
+        const chunk = await this.call<{ data?: string; totalSize?: string }>({
           method: 'ReadGrokBotAgentAttachmentChunk',
           body: { path: url, offset: String(offset), length: DOWNLOAD_CHUNK_BYTES },
           signal,
@@ -292,175 +346,121 @@ export function createGrokBotClient({ token }: { token: TokenSource }) {
     return done ?? null
   }
 
-  return { call, download }
-}
-
-// Where a file the bot sent is saved on this computer, or null for URLs that are not bot files.
-export function downloadPath({ url, name }: { url: string; name: string }) {
-  const hash = BOT_FILE_URL.exec(url)?.[1]
-  if (!hash) return null
-  const dir = process.env.GROK_BOT_DOWNLOAD_DIR || path.join(os.homedir(), 'Downloads', 'grok-bot')
-  const base = path.basename(name.replaceAll('\\', '/')).replaceAll('\0', '')
-  const file = base && base !== '.' && base !== '..' ? base : path.basename(new URL(url).pathname)
-  return path.join(dir, hash.slice(0, DOWNLOAD_HASH_CHARS), file)
-}
-
-export type GrokBotClient = ReturnType<typeof createGrokBotClient>
-
-type ComputerRequest = { client: GrokBotClient; signal: AbortSignal }
-
-function computerRunState({ method, state }: { method: string; state: string | undefined }) {
-  switch (state) {
-    case 'SAND_BOX_RUN_STATE_ABSENT': return 'absent' as const
-    case 'SAND_BOX_RUN_STATE_HIBERNATED': return 'hibernated' as const
-    case 'SAND_BOX_RUN_STATE_STARTING': return 'starting' as const
-    case 'SAND_BOX_RUN_STATE_RUNNING': return 'running' as const
-    default: return new GrokBotRequestError({ method, reason: 'unrecognized computer state' })
+  // Reads the shared computer without waking it.
+  async computerState({ signal }: { signal: AbortSignal }) {
+    const method = 'GetSandBoxRunState'
+    const result = await this.call<{ state?: string }>({ method, body: {}, signal })
+    if (result instanceof Error) return result
+    return computerRunState({ method, state: result?.state })
   }
-}
 
-// Reads the shared computer without waking it.
-export async function computerState({ client, signal }: ComputerRequest) {
-  const method = 'GetSandBoxRunState'
-  const result = await client.call<{ state?: string }>({ method, body: {}, signal })
-  if (result instanceof Error) return result
-  return computerRunState({ method, state: result?.state })
-}
+  // EnsureSandBox also returns connection credentials. Return only the state.
+  async wakeComputer({ signal }: { signal: AbortSignal }) {
+    const method = 'EnsureSandBox'
+    const result = await this.call<{ runState?: string }>({ method, body: { wake: true, supportsScreenSockets: true }, signal })
+    if (result instanceof Error) return result
+    return computerRunState({ method, state: result?.runState })
+  }
 
-// EnsureSandBox also returns connection credentials. Return only the state.
-export async function wakeComputer({ client, signal }: ComputerRequest) {
-  const method = 'EnsureSandBox'
-  const result = await client.call<{ runState?: string }>({ method, body: { wake: true, supportsScreenSockets: true }, signal })
-  if (result instanceof Error) return result
-  return computerRunState({ method, state: result?.runState })
-}
+  async listAgents({ signal }: { signal: AbortSignal }) {
+    const result = await this.call<{ agents?: ServerAgent[] }>({ method: 'ListGrokBotAgents', body: {}, signal })
+    if (result instanceof Error) return result
+    return (result.agents ?? []).flatMap((agent): Bot[] => {
+      if (!agent.agentId || !agent.name) return []
+      return [{ id: agent.agentId, name: agent.name, isGroup: agent.kind === AGENT_KIND_ROOM, createdAt: agent.createdAtMs ? Number(agent.createdAtMs) : undefined }]
+    })
+  }
 
-// Bot IDs are the UUID `agentId`, not the numeric `id` of GrokBotAgent.
-type ServerAgent = { agentId?: string; name?: string; kind?: string; createdAtMs?: string }
-const AGENT_KIND_ROOM = 'GROK_BOT_AGENT_KIND_ROOM'
+  // Creates a bot without the first-run greeting, so it only speaks when prompted.
+  async createAgent({ name, description = '', signal }: { name: string; description?: string; signal: AbortSignal }) {
+    const method = 'CreateGrokBotTemporalAgent'
+    const agentId = crypto.randomUUID()
+    const created = await this.call<{ agent?: ServerAgent }>({
+      method,
+      body: { agentId, name, description, title: '', avatarShape: '', avatarColor: '', harness: 'GROK_BOT_AGENT_HARNESS_KIND_TEMPORAL', introductionSuppressed: true },
+      signal,
+    })
+    if (created instanceof Error) return created
+    if (created.agent?.agentId !== agentId) return new GrokBotRequestError({ method, reason: 'the server did not confirm the new bot' })
+    return agentId
+  }
 
-export async function listAgents({ client, signal }: { client: GrokBotClient; signal: AbortSignal }) {
-  const result = await client.call<{ agents?: ServerAgent[] }>({ method: 'ListGrokBotAgents', body: {}, signal })
-  if (result instanceof Error) return result
-  return (result.agents ?? []).flatMap((agent): Bot[] => {
-    if (!agent.agentId || !agent.name) return []
-    return [{ id: agent.agentId, name: agent.name, isGroup: agent.kind === AGENT_KIND_ROOM, createdAt: agent.createdAtMs ? Number(agent.createdAtMs) : undefined }]
-  })
-}
+  // `messageId` becomes the `clientNonce` of the prompt entry. Sending the same ID again is a
+  // duplicate, never a second prompt.
+  async sendMessage({ agentId, text, messageId, signal }: { agentId: string; text: string; messageId: string; signal: AbortSignal }) {
+    const method = 'SendGrokBotUserMessage'
+    const now = String(Date.now())
+    const sent = await this.call<{ delivery?: string; refusal?: Refusal }>({
+      method,
+      body: {
+        agentId,
+        messageId,
+        text,
+        sentAtMs: now,
+        composedAtMs: now,
+        source: 'GROK_BOT_CLIENT_SURFACE_DESKTOP',
+        initiator: 'GROK_BOT_USER_MESSAGE_INITIATOR_USER',
+        sendSource: 'GROK_BOT_SEND_SOURCE_CHAT',
+      },
+      signal,
+    })
+    if (sent instanceof Error) return sent
+    if (sent.delivery && DELIVERED.has(sent.delivery)) return null
+    return refused({ method, refusal: sent.refusal ?? { message: `the message was not delivered (${sent.delivery ?? 'no delivery status'})` } })
+  }
 
-// Creates a bot without the first-run greeting, so it only speaks when prompted.
-export async function createAgent({ client, name, description = '', signal }: { client: GrokBotClient; name: string; description?: string; signal: AbortSignal }) {
-  const method = 'CreateGrokBotTemporalAgent'
-  const agentId = crypto.randomUUID()
-  const created = await client.call<{ agent?: ServerAgent }>({
-    method,
-    body: { agentId, name, description, title: '', avatarShape: '', avatarColor: '', harness: 'GROK_BOT_AGENT_HARNESS_KIND_TEMPORAL', introductionSuppressed: true },
-    signal,
-  })
-  if (created instanceof Error) return created
-  if (created.agent?.agentId !== agentId) return new GrokBotRequestError({ method, reason: 'the server did not confirm the new bot' })
-  return agentId
-}
+  // A reply to a card (see cardAnswer in transcript.ts).
+  async answerCard({ answer, signal }: { answer: CardAnswer; signal: AbortSignal }) {
+    const result = await this.call<{ refusal?: Refusal }>({ method: answer.method, body: answer.body, signal })
+    if (result instanceof Error) return result
+    return result.refusal ? refused({ method: answer.method, refusal: result.refusal }) : null
+  }
 
-type Refusal = { failureCode?: string; message?: string }
+  async interruptRun({ agentId, signal }: { agentId: string; signal: AbortSignal }) {
+    const result = await this.call({ method: 'InterruptGrokBotAgentRun', body: { agentId, reason: 'user_interrupt' }, signal })
+    return result instanceof Error ? result : null
+  }
 
-function refused({ method, refusal }: { method: string; refusal: Refusal }) {
-  return new GrokBotRequestError({ method, reason: refusal.message || refusal.failureCode || 'the bot refused it' })
-}
+  // The answer is the state after the change. ListGrokBotAgentStatuses lags a few seconds behind
+  // writes, so an empty change is the way to read the current settings.
+  async setClientState({ agentId, change, signal }: { agentId: string; change: Partial<NotifySettings> & { markRead?: boolean }; signal: AbortSignal }) {
+    const method = 'SetGrokBotAgentClientState'
+    const result = await this.call<{ state?: Partial<NotifySettings> }>({ method, body: { agentId, ...change }, signal })
+    if (result instanceof Error) return result
+    if (!result.state) return new GrokBotRequestError({ method, reason: 'the server returned no state' })
+    // Proto3 JSON leaves out false values.
+    return { notificationsEnabled: result.state.notificationsEnabled === true, notifyOnUpdatesEnabled: result.state.notifyOnUpdatesEnabled === true } satisfies NotifySettings
+  }
 
-const DELIVERED = new Set(['GROK_BOT_USER_MESSAGE_DELIVERY_ACCEPTED_BOX', 'GROK_BOT_USER_MESSAGE_DELIVERY_ACCEPTED_TEMPORAL', 'GROK_BOT_USER_MESSAGE_DELIVERY_DUPLICATE'])
+  // The newest transcript entries, oldest first.
+  async transcriptTail({ agentId, limit, signal }: { agentId: string; limit: number; signal: AbortSignal }) {
+    const page = await this.call<{ entries?: TranscriptRow[] }>({ method: 'ListGrokBotTranscriptEntries', body: { agentId, limit }, signal })
+    if (page instanceof Error) return page
+    const entries = (page.entries ?? []).flatMap((row): Entry[] => {
+      // TODO: rows with `bodyOmitted` only carry a blob hash; read the blob once its RPC is known.
+      if (!row.body) return []
+      const entry = errore.try(() => JSON.parse(Buffer.from(row.body ?? '', 'base64').toString('utf8')) as Entry)
+      if (entry instanceof Error || typeof entry?.id !== 'string') return []
+      return [{ ...entry, seq: Number(row.seq) }]
+    })
+    return entries.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  }
 
-// `messageId` becomes the `clientNonce` of the prompt entry. Sending the same ID again is a
-// duplicate, never a second prompt.
-export async function sendMessage({ client, agentId, text, messageId, signal }: { client: GrokBotClient; agentId: string; text: string; messageId: string; signal: AbortSignal }) {
-  const method = 'SendGrokBotUserMessage'
-  const now = String(Date.now())
-  const sent = await client.call<{ delivery?: string; refusal?: Refusal }>({
-    method,
-    body: {
-      agentId,
-      messageId,
-      text,
-      sentAtMs: now,
-      composedAtMs: now,
-      source: 'GROK_BOT_CLIENT_SURFACE_DESKTOP',
-      initiator: 'GROK_BOT_USER_MESSAGE_INITIATOR_USER',
-      sendSource: 'GROK_BOT_SEND_SOURCE_CHAT',
-    },
-    signal,
-  })
-  if (sent instanceof Error) return sent
-  if (sent.delivery && DELIVERED.has(sent.delivery)) return null
-  return refused({ method, refusal: sent.refusal ?? { message: `the message was not delivered (${sent.delivery ?? 'no delivery status'})` } })
-}
-
-// A reply to a card (see cardAnswer in transcript.ts).
-export async function answerCard({ client, answer, signal }: { client: GrokBotClient; answer: CardAnswer; signal: AbortSignal }) {
-  const result = await client.call<{ refusal?: Refusal }>({ method: answer.method, body: answer.body, signal })
-  if (result instanceof Error) return result
-  return result.refusal ? refused({ method: answer.method, refusal: result.refusal }) : null
-}
-
-export async function interruptRun({ client, agentId, signal }: { client: GrokBotClient; agentId: string; signal: AbortSignal }) {
-  const result = await client.call({ method: 'InterruptGrokBotAgentRun', body: { agentId, reason: 'user_interrupt' }, signal })
-  return result instanceof Error ? result : null
-}
-
-// Per-bot notification settings of GrokBotAgentClientState. `notifyOnUpdatesEnabled: false` is the
-// app's mute: no desktop notification and no dock badge for that bot (Chr and xZ in main-app.cjs).
-// `notificationsEnabled` has no desktop control; it is muted too in case push uses it.
-export type NotifySettings = { notificationsEnabled: boolean; notifyOnUpdatesEnabled: boolean }
-
-// The answer is the state after the change. ListGrokBotAgentStatuses lags a few seconds behind
-// writes, so an empty change is the way to read the current settings.
-export async function setClientState({ client, agentId, change, signal }: { client: GrokBotClient; agentId: string; change: Partial<NotifySettings> & { markRead?: boolean }; signal: AbortSignal }) {
-  const method = 'SetGrokBotAgentClientState'
-  const result = await client.call<{ state?: Partial<NotifySettings> }>({ method, body: { agentId, ...change }, signal })
-  if (result instanceof Error) return result
-  if (!result.state) return new GrokBotRequestError({ method, reason: 'the server returned no state' })
-  // Proto3 JSON leaves out false values.
-  return { notificationsEnabled: result.state.notificationsEnabled === true, notifyOnUpdatesEnabled: result.state.notifyOnUpdatesEnabled === true } satisfies NotifySettings
-}
-
-// Each row's body is the entry JSON the app renders; `seq` is the row's place in the chat.
-type TranscriptRow = { seq?: string; body?: string; bodyOmitted?: boolean }
-
-// The newest transcript entries, oldest first.
-export async function transcriptTail({ client, agentId, limit, signal }: { client: GrokBotClient; agentId: string; limit: number; signal: AbortSignal }) {
-  const page = await client.call<{ entries?: TranscriptRow[] }>({ method: 'ListGrokBotTranscriptEntries', body: { agentId, limit }, signal })
-  if (page instanceof Error) return page
-  const entries = (page.entries ?? []).flatMap((row): Entry[] => {
-    // TODO: rows with `bodyOmitted` only carry a blob hash; read the blob once its RPC is known.
-    if (!row.body) return []
-    const entry = errore.try(() => JSON.parse(Buffer.from(row.body ?? '', 'base64').toString('utf8')) as Entry)
-    if (entry instanceof Error || typeof entry?.id !== 'string') return []
-    return [{ ...entry, seq: Number(row.seq) }]
-  })
-  return entries.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
-}
-
-type ServerLiveState = {
-  isRunning?: boolean
-  isComposingMessage?: boolean
-  activity?: LiveState['activity']
-  awaiting?: unknown
-  lastTurnSettlement?: { turnId?: string; outcome?: string; settledAtMs?: string }
-}
-
-export async function agentState({ client, agentId, signal }: { client: GrokBotClient; agentId: string; signal: AbortSignal }) {
-  const result = await client.call<{ statuses?: Array<{ agentId?: string; isRunning?: boolean; live?: ServerLiveState }> }>({
-    method: 'ListGrokBotAgentStatuses',
-    body: { agentIds: [agentId] },
-    signal,
-  })
-  if (result instanceof Error) return result
-  const status = result.statuses?.find((candidate) => candidate.agentId === agentId)
-  const live = status?.live
-  const settlement = live?.lastTurnSettlement
-  return {
-    isRunning: status?.isRunning === true || live?.isRunning === true || live?.isComposingMessage === true,
-    activity: live?.activity ?? null,
-    awaiting: live?.awaiting,
-    lastTurnSettlement: settlement ? { turnId: settlement.turnId, outcome: settlement.outcome, settledAtMs: Number(settlement.settledAtMs ?? 0) } : null,
-  } satisfies LiveState
+  async agentState({ agentId, signal }: { agentId: string; signal: AbortSignal }) {
+    const result = await this.call<{ statuses?: Array<{ agentId?: string; isRunning?: boolean; live?: ServerLiveState }> }>({
+      method: 'ListGrokBotAgentStatuses',
+      body: { agentIds: [agentId] },
+      signal,
+    })
+    if (result instanceof Error) return result
+    const status = result.statuses?.find((candidate) => candidate.agentId === agentId)
+    const live = status?.live
+    const settlement = live?.lastTurnSettlement
+    return {
+      isRunning: status?.isRunning === true || live?.isRunning === true || live?.isComposingMessage === true,
+      activity: live?.activity ?? null,
+      awaiting: live?.awaiting,
+      lastTurnSettlement: settlement ? { turnId: settlement.turnId, outcome: settlement.outcome, settledAtMs: Number(settlement.settledAtMs ?? 0) } : null,
+    } satisfies LiveState
+  }
 }

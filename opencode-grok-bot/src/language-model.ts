@@ -13,7 +13,7 @@
 
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Prompt, LanguageModelV3StreamPart, LanguageModelV3StreamResult } from '@ai-sdk/provider'
 import * as errore from 'errore'
-import { agentState, answerCard, downloadPath, GrokBotAbortError, GrokBotRequestError, interruptRun, sendMessage, setClientState, transcriptTail, type GrokBotClient, type LiveState, type NotifySettings } from './grok-bot.ts'
+import { downloadPath, GrokBotAbortError, GrokBotRequestError, type GrokBotClient, type LiveState, type NotifySettings } from './grok-bot.ts'
 import { cardAnswer, createActivityTracker, createTurnConverter, isFromUser, pendingCard, type Entry, type SavedPath } from './transcript.ts'
 
 export const PROVIDER_ID = 'grok-bot'
@@ -108,7 +108,7 @@ export async function runTurn({
   const convert = createTurnConverter({ saved })
   // Tool call IDs must be unique in the session, so they carry this turn's nonce.
   const activity = createActivityTracker({ prefix: `activity-${nonce}` })
-  const [tail, initial] = await Promise.all([transcriptTail({ client, agentId, limit: TAIL_LIMIT, signal }), agentState({ client, agentId, signal })])
+  const [tail, initial] = await Promise.all([client.transcriptTail({ agentId, limit: TAIL_LIMIT, signal }), client.agentState({ agentId, signal })])
   if (tail instanceof Error) return tail
   if (initial instanceof Error) return initial
   const before = new Set(tail.map((entry) => entry.id))
@@ -145,7 +145,7 @@ export async function runTurn({
   }
   // A failed poll is retried on the next tick; the turn only fails on abort.
   const pollTail = async () => {
-    const entries = await transcriptTail({ client, agentId, limit: TAIL_LIMIT, signal })
+    const entries = await client.transcriptTail({ agentId, limit: TAIL_LIMIT, signal })
     if (entries instanceof Error) return entries
     entries.forEach(apply)
     lastSeq = Math.max(lastSeq, maxSeq(entries))
@@ -157,7 +157,7 @@ export async function runTurn({
     for (const part of [...notices.flatMap(convert.push), ...convert.end(), ...activity.end()]) emit(part)
   }
 
-  const sent = answer ? await answerCard({ client, answer, signal }) : await sendMessage({ client, agentId, text, messageId: nonce, signal })
+  const sent = answer ? await client.answerCard({ answer, signal }) : await client.sendMessage({ agentId, text, messageId: nonce, signal })
   // An abort while sending may still have delivered the prompt, so it interrupts the bot below.
   if (sent instanceof Error && !errore.isAbortError(sent)) {
     await finish()
@@ -171,7 +171,7 @@ export async function runTurn({
   while (!signal.aborted && !settled && !errore.isAbortError(sent)) {
     await sleep({ ms: POLL_INTERVAL_MS, signal })
     if (signal.aborted) break
-    const [entries, next] = await Promise.all([pollTail(), agentState({ client, agentId, signal })])
+    const [entries, next] = await Promise.all([pollTail(), client.agentState({ agentId, signal })])
     if (errore.isAbortError(entries) || errore.isAbortError(next)) break
     if (!(next instanceof Error)) observe(next)
     sawBusy ||= state?.isRunning === true
@@ -187,7 +187,7 @@ export async function runTurn({
   seen(lastSeq)
   if (signal.aborted || errore.isAbortError(sent)) {
     // Interrupt the bot only when OpenCode stopped the turn, not when it finished.
-    const interrupted = await interruptRun({ client, agentId, signal: AbortSignal.timeout(POLL_INTERVAL_MS * 10) })
+    const interrupted = await client.interruptRun({ agentId, signal: AbortSignal.timeout(POLL_INTERVAL_MS * 10) })
     if (interrupted instanceof Error) console.warn(`[grok-bot] could not stop the bot: ${interrupted.message}`)
     return new GrokBotAbortError({ cause: signal.reason })
   }
@@ -239,11 +239,11 @@ export function createMuter({ store }: { store: MutedStore }) {
     return queue(bot, async () => {
       const saved = await store.get(agentId)
       if (!saved) {
-        const current = await setClientState({ client, agentId, change: {}, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
+        const current = await client.setClientState({ agentId, change: {}, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
         if (current instanceof Error) return current
         await store.set(agentId, current)
       }
-      const muted = await setClientState({ client, agentId, change: { notificationsEnabled: false, notifyOnUpdatesEnabled: false }, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
+      const muted = await client.setClientState({ agentId, change: { notificationsEnabled: false, notifyOnUpdatesEnabled: false }, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
       return muted instanceof Error ? muted : null
     })
   }
@@ -259,7 +259,7 @@ export function createMuter({ store }: { store: MutedStore }) {
     bot.markRead = false
     return queue(bot, async () => {
       const saved = await store.get(agentId)
-      const restored = await setClientState({ client, agentId, change: { markRead: markRead || undefined, ...saved }, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
+      const restored = await client.setClientState({ agentId, change: { markRead: markRead || undefined, ...saved }, signal: AbortSignal.timeout(MUTE_TIMEOUT_MS) })
       if (restored instanceof Error) return restored
       if (saved) await store.remove(agentId)
       return null

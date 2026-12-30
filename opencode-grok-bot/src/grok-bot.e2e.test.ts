@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { OpenCode, type OpenCodeClient } from '@opencode/client'
 import { afterAll, beforeAll, expect, onTestFailed, test } from 'vitest'
 import { ACCOUNT_METHOD_ID } from './index.ts'
-import { agentState, createAgent, createGrokBotClient, jwtClaims, listAgents, pollLogin, refreshLogin, sendMessage, startLogin, transcriptTail } from './grok-bot.ts'
+import { GrokBotClient, jwtClaims, pollLogin, refreshLogin, startLogin } from './grok-bot.ts'
 
 const BOT_NAME = 'OpenCode E2E'
 const BOT_SLUG = 'opencode-e2e'
@@ -56,7 +56,7 @@ async function testLogin(): Promise<Tokens> {
 }
 
 let tokens: Tokens = { accessToken: '', refreshToken: '' }
-const grok = createGrokBotClient({ token: async () => ({ accessToken: tokens.accessToken, teamId: null }) })
+const grok = new GrokBotClient(async () => tokens)
 let botId = ''
 let root = ''
 let child: ChildProcess | undefined
@@ -65,8 +65,7 @@ let client: OpenCodeClient
 beforeAll(async () => {
   tokens = await testLogin()
   const signal = AbortSignal.timeout(150_000)
-  const created = await createAgent({
-    client: grok,
+  const created = await grok.createAgent({
     name: BOT_NAME,
     description: 'Test bot for the OpenCode Grok Bot provider. Answer in one short sentence. When asked to run a shell command, run it.',
     signal,
@@ -133,7 +132,7 @@ afterAll(async () => {
     await Promise.race([exited, sleep(5_000).then(() => child?.kill('SIGKILL'))])
   }
   // The test bot and the one the plugin created from the config.
-  const agents = await listAgents({ client: grok, signal: AbortSignal.timeout(30_000) })
+  const agents = await grok.listAgents({ signal: AbortSignal.timeout(30_000) })
   const created = agents instanceof Error ? [] : agents.filter((agent) => agent.name === NEW_BOT_NAME).map((agent) => agent.id)
   const ids = [botId, ...created].filter(Boolean)
   for (const id of ids) await grok.call({ method: 'DeleteGrokBotAgent', body: { id }, signal: AbortSignal.timeout(30_000) })
@@ -202,7 +201,7 @@ test(
     expect(fs.readFileSync(saved, 'utf8')).toContain('grok-e2e-file-42')
 
     // A message the bot answers outside OpenCode (another device, a routine) shows up on the next turn.
-    const outside = await sendMessage({ client: grok, agentId: botId, text: 'Reply with exactly the word LATER and nothing else.', messageId: crypto.randomUUID(), signal: AbortSignal.timeout(30_000) })
+    const outside = await grok.sendMessage({ agentId: botId, text: 'Reply with exactly the word LATER and nothing else.', messageId: crypto.randomUUID(), signal: AbortSignal.timeout(30_000) })
     if (outside instanceof Error) throw outside
     // Wait for the bot's reply and for the bot to go idle, so the OpenCode turn starts after it.
     const waitUntil = Date.now() + 120_000
@@ -221,7 +220,7 @@ test(
 
 async function answeredOutside() {
   const signal = AbortSignal.timeout(30_000)
-  const [tail, state] = await Promise.all([transcriptTail({ client: grok, agentId: botId, limit: 20, signal }), agentState({ client: grok, agentId: botId, signal })])
+  const [tail, state] = await Promise.all([grok.transcriptTail({ agentId: botId, limit: 20, signal }), grok.agentState({ agentId: botId, signal })])
   if (tail instanceof Error) throw tail
   if (state instanceof Error) throw state
   const replied = tail.some((entry) => entry.kind === 'send-message' && JSON.stringify(entry.message).includes('LATER'))
@@ -239,7 +238,7 @@ test(
     const reply = await turn(session.id, 'Reply with exactly the word CREATED and nothing else.')
     expect(reply.outcome).toBe('succeeded')
     expect(reply.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')).toContain('CREATED')
-    const agents = await listAgents({ client: grok, signal: AbortSignal.timeout(30_000) })
+    const agents = await grok.listAgents({ signal: AbortSignal.timeout(30_000) })
     if (agents instanceof Error) throw agents
     expect(agents.filter((agent) => agent.name === NEW_BOT_NAME)).toHaveLength(1)
   },
