@@ -909,7 +909,9 @@ formatted block
 | Syntax | Rendering |
 |---|---|
 | GFM table | Components V2 `Container`; each row = `TextDisplay` with `**Header** value` lines, `Separator` between rows; links become URLs; split by 40-component / 4000-char budgets |
-| `<callout accent="#f59e0b">…</callout>` | accented `Container`; body can hold markdown and tables; single-line or tags on own lines; accent `#RRGGBB`, `#RGB`, or decimal; malformed or inside a code fence stays text |
+| `> [!WARNING]` GitHub alert (NOTE, TIP, IMPORTANT, WARNING, CAUTION) | accented `Container` with the type's color; the quote's `>` lines are the body (markdown, tables, code); an empty alert or one inside a code fence stays text. The prompted form since 2026-12: OpenCode clients show it as a plain quote |
+| `<callout accent="#f59e0b">…</callout>` | older form, still parsed for old sessions: accented `Container`; body can hold markdown and tables; single-line or tags on own lines; accent `#RRGGBB`, `#RGB`, or decimal; malformed or inside a code fence stays text |
+| `[//]: # (text)` | markdown comment, dropped. Coordinators write `[//]: # (reply-to ID)` and `[//]: # (idle)`; OpenCode clients render nothing for them |
 | `<button id="x" variant="danger">Delete</button>` in a table cell | real button, only when the caller passes a `resolveButtonCustomId` (Kimaki's own UIs like `/worktrees`); model output falls back to the label text |
 
 **V2: keep tables and `<callout>` as they are. Rebuild the pipeline on a typed AST.**

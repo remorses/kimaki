@@ -282,6 +282,109 @@ test('callout with a table renders rows inside the accented container', () => {
   `)
 })
 
+test('GitHub alerts become accented callouts; markdown comments are dropped', () => {
+  const text = dedent`
+    [//]: # (a comment for OpenCode clients)
+
+    Intro.
+
+    > [!WARNING]
+    > Tests fail.
+    >
+    > | file | status |
+    > | --- | --- |
+    > | auth.ts | fails |
+    >
+    > \`\`\`bash
+    > pnpm test
+    > \`\`\`
+    After the alert.
+
+    > [!note] Gist on the marker line.
+
+    > [!TIP]
+
+    > Plain quote
+    > [!CAUTION]
+    > not an alert
+
+    > [!HINT]
+    > unknown type
+
+    \`\`\`md
+    > [!IMPORTANT]
+    > inside code
+    \`\`\`
+  `
+  expect(renderMarkdown(text)).toMatchInlineSnapshot(`
+    [
+      {
+        "kind": "text",
+        "markdown": "Intro.",
+      },
+      {
+        "accent": 16096779,
+        "kind": "callout",
+        "segments": [
+          {
+            "kind": "text",
+            "markdown": "Tests fail.",
+          },
+          {
+            "header": [
+              "file",
+              "status",
+            ],
+            "kind": "table",
+            "rows": [
+              [
+                "auth.ts",
+                "fails",
+              ],
+            ],
+          },
+          {
+            "kind": "text",
+            "markdown": "\`\`\`bash
+    pnpm test
+    \`\`\`",
+          },
+        ],
+      },
+      {
+        "kind": "text",
+        "markdown": "After the alert.",
+      },
+      {
+        "accent": 3900150,
+        "kind": "callout",
+        "segments": [
+          {
+            "kind": "text",
+            "markdown": "Gist on the marker line.",
+          },
+        ],
+      },
+      {
+        "kind": "text",
+        "markdown": "> [!TIP]
+
+    > Plain quote
+    > [!CAUTION]
+    > not an alert
+
+    > [!HINT]
+    > unknown type
+
+    \`\`\`md
+    > [!IMPORTANT]
+    > inside code
+    \`\`\`",
+      },
+    ]
+  `)
+})
+
 test('code inside a list is lifted after its item, headings deeper than 3 are clamped', () => {
   const text = dedent`
     #### Steps

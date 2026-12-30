@@ -314,11 +314,13 @@ limits and rules:
 
 markdown tables and callouts render as a Components V2 `Container` (`markdown/components.ts`). rows render as `TextDisplay` and `Separator` children.
 
+Kimaki markup in model text must also look clean in other OpenCode clients (TUI, desktop, mobile), which show the same stored text. Callouts are GitHub alerts (`> [!WARNING]`, a plain quote there); hidden markers are markdown comments (`[//]: # (reply-to ID)`, `[//]: # (idle)`), which they render as nothing. Never prompt for raw HTML tags: the desktop app drops text inside them. The older `<callout>`, `<reply-to/>` and `IDLE` forms stay parsed for old sessions. Decisions: `plans/decisions/markup.md`.
+
 ## how kimaki messages look like in Discord
 
 use this to write tests that find messages matching specific patterns. formatting lives in `format-parts.ts`.
 
-- in a coordinator channel (the default) the coordinator replies in the channel itself (banner, text, tool lines, footer). a new coordinator session's banner has a second subtext line: `-# Coordinator mode is on: ...`. Kimaki posts no notice when a worker thread ends: the woken coordinator reports the outcome with the `<#thread>` link. a turn that answers `IDLE` posts nothing, not even a footer.
+- in a coordinator channel (the default) the coordinator replies in the channel itself (banner, text, tool lines, footer). a new coordinator session's banner has a second subtext line: `-# Coordinator mode is on: ...`. Kimaki posts no notice when a worker thread ends: the woken coordinator reports the outcome with the `<#thread>` link. a turn that answers `[//]: # (idle)` (or the older `IDLE`) posts nothing, not even a footer.
 - with coordinator mode off (`--coordinator false`, `/toggle-coordinator`, and the e2e harness default), Kimaki creates a thread on the first user message and replies in it. sessions the bot created start with a banner: `-# *using anthropic/claude-sonnet-4 ⋅ build*` (`formatBanner`).
 - assistant text is plain Discord markdown, full width, **never quoted**. reasoning is never shown.
 - tool lines are subtext: `-# ┣ shell _ls_`, file edits and writes use `◼︎`: `-# ◼︎ edit *file.ts* (+3-1)` (`formatToolLine`). subagent lines carry the agent: `-# ┣ general ⋅ glob _*.md_`. when the kind changes between text and tool, the next block starts with a blank line.

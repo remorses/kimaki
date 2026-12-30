@@ -208,7 +208,7 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
     ...(run.error ? [cut(run.error, WAKE_ANSWER_CHARS)] : answered ? [cut(finalAnswer(messages) ?? 'Finished without a text answer.', WAKE_ANSWER_CHARS)] : []),
     `More: kimaki session read ${run.sessionId}`,
     run.error
-      ? `This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#${run.threadId}> once, only when they must act or the work cannot go on. Otherwise reply exactly ${IDLE_REPLY}.`
+      ? `This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#${run.threadId}> once, only when they must act or the work cannot go on. Otherwise reply exactly \`${IDLE_REPLY}\`.`
       : left
         ? notice
         : !prompted
@@ -217,7 +217,7 @@ async function noteRunEnded(bot: Bot, run: RunEnded): Promise<void> {
             : `You did not prompt this run and it did not wake you: the user saw its answer in the thread. Read the session only when it changes what you do next, for example a step you planned after it.`
           : shown
             ? `${notice}\nThis note did not wake you. Check it against the goal when it matters for what you do next.`
-            : `The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#${run.threadId}> once. Otherwise reply exactly ${IDLE_REPLY}.`,
+            : `The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#${run.threadId}> once. Otherwise reply exactly \`${IDLE_REPLY}\`.`,
     '</session-finished>',
   ].join('\n')
   const sent = await oc(bot, 'session.synthetic', (client) =>

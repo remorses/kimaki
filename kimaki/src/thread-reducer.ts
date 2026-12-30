@@ -65,7 +65,7 @@ import {
   type ToolInput,
   type UiMessage,
 } from './format-parts.ts'
-import { IDLE_REPLY, splitReplies } from './plugin/coordinator.ts'
+import { isIdle, splitReplies } from './plugin/coordinator.ts'
 import { closePermission, hydratePermissions, showPermission, STATUS, type PendingPermission } from './permissions.ts'
 import { cancelForm, closeForm, formatAnswer, hydrateForms, markExpiring, showForm, withAnswer, type PendingForm } from './questions.ts'
 import { cancelQueued, deliverQueued, enqueueInput, hydrateQueue, isNote, promoteQueued, promptFields, queuedItems, showAutomationPrompt, type PendingInput } from './queue.ts'
@@ -78,7 +78,7 @@ export type Turn = {
   tokens: number
   // `kimaki sleep` ran in this turn: the session wakes later, so the footer is silent.
   slept: boolean
-  // Discord message every answer text without a <reply-to> tag replies to (a coordinator prompt, queue.ts).
+  // Discord message every answer text without a reply-to marker replies to (a coordinator prompt, queue.ts).
   replyTo: string | null
   // The current answer posted model text. A coordinator answer without it gets no footer.
   texted: boolean
@@ -559,8 +559,8 @@ function applyBtw({ draft, emit, event, btwId }: Pick<Context, 'draft' | 'emit'>
       btw.running = true
       return
     case 'session.text.ended': {
-      // A fork of a coordinator keeps its habits: <reply-to> tags and IDLE are dropped.
-      const parts = splitReplies(event.data.text).map((part) => part.text).filter((text) => text !== IDLE_REPLY)
+      // A fork of a coordinator keeps its habits: reply-to markers and idle answers are dropped.
+      const parts = splitReplies(event.data.text).map((part) => part.text).filter((text) => !isIdle(text))
       if (parts.length === 0) return
       // A prompt delivered before a bot restart has no placeholder here: the answer starts its own message.
       btw.answer ??= { key: `btw:${btwId}:${event.created}`, replyTo: null, text: '' }
@@ -641,8 +641,8 @@ function applyRoot(context: Context & { event: V2Event }) {
     }
     case 'session.text.ended': {
       // A coordinator turn with nothing for the user (a note, a started worker) answers IDLE_REPLY: Discord shows nothing.
-      for (const part of splitReplies(event.data.text).filter((candidate) => candidate.text !== IDLE_REPLY)) {
-        // A <reply-to> tag picks the message a part answers; every other part replies to the turn's prompt.
+      for (const part of splitReplies(event.data.text).filter((candidate) => !isIdle(candidate.text))) {
+        // A reply-to marker picks the message a part answers; every other part replies to the turn's prompt.
         const replyTo = part.replyTo ?? draft.turn?.replyTo ?? null
         // The reply header already sets the text apart from the tool lines above.
         emit({ type: 'markdown', text: part.text, blankLineBefore: draft.lastKind === 'tool' && !replyTo, replyTo })
@@ -948,8 +948,8 @@ export function replayEffects({
     if (message.type !== 'assistant') return []
     return message.content.flatMap((part): Block[] => {
       if (part.type === 'text') {
-        // A replay posts no replies: only the tags go.
-        const text = splitReplies(part.text).map((reply) => reply.text).join('\n\n')
+        // A replay posts no replies: only the markers go, like idle answers.
+        const text = splitReplies(part.text).map((reply) => reply.text).filter((reply) => !isIdle(reply)).join('\n\n')
         return text ? [{ kind: 'text', text }] : []
       }
       if (part.type !== 'tool' || part.state.status === 'streaming') return []

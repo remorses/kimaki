@@ -36,19 +36,31 @@ import dedent from 'string-dedent'
 
 import { readRunMarker } from '../automations.ts'
 
-// The whole answer of a coordinator turn with nothing for the user. The reducer drops it.
-export const IDLE_REPLY = 'IDLE'
+// Kimaki markup is written as markdown comments (link reference definitions), so
+// OpenCode clients (TUI, desktop, web) render nothing for it. Discord would show
+// it, so Kimaki removes it. The older forms (`IDLE`, `<reply-to message-id="..."/>`)
+// stay in the history of long coordinator sessions and are still accepted.
 
-// A line that starts with <reply-to message-id="..."/> starts a part posted as a Discord
+// The whole answer of a coordinator turn with nothing for the user. The reducer drops it.
+export const IDLE_REPLY = '[//]: # (idle)'
+const IDLE_COMMENT = /^\[\/\/\]:[ \t]*#[ \t]*[("]idle[)"]$/i
+
+export function isIdle(text: string): boolean {
+  const trimmed = text.trim()
+  return trimmed === 'IDLE' || IDLE_COMMENT.test(trimmed)
+}
+
+// A line that starts with [//]: # (reply-to ID) starts a part posted as a Discord
 // reply to that message, instead of the turn's prompt:
 //
-//   text before any tag   ─▶ replyTo null (the caller applies the turn's default)
-//   <reply-to A/> text    ─▶ replyTo A
-//   <reply-to B/> text    ─▶ replyTo B
+//   text before any marker      ─▶ replyTo null (the caller applies the turn's default)
+//   [//]: # (reply-to A) text   ─▶ replyTo A
+//   [//]: # (reply-to B) text   ─▶ replyTo B
 //
 // The reducer splits every session's text; only the coordinator role text tells the model
-// about it. A tag later in a line or inside a code block stays as written. Not a Discord ID (a CLI prompt's UUID): replyTo null.
-const REPLY_TAG = /^[ \t]*<reply-to\s+message-id\s*=\s*["']([^"'\n]*)["']\s*\/?>(?:\s*<\/reply-to>)?[ \t]*\r?\n?/gm
+// about it. A marker later in a line or inside a code block stays as written. Not a Discord ID (a CLI prompt's UUID): replyTo null.
+const REPLY_TAG =
+  /^[ \t]*(?:\[\/\/\]:[ \t]*#[ \t]*[("]reply-to[ \t]+([^)"\s]*)[ \t]*[)"]|<reply-to\s+message-id\s*=\s*["']([^"'\n]*)["']\s*\/?>(?:\s*<\/reply-to>)?)[ \t]*\r?\n?/gim
 
 const CODE_FENCE = /^ {0,3}(```|~~~)/gm
 
@@ -62,7 +74,7 @@ export function splitReplies(text: string): ReplyPart[] {
   for (const match of text.matchAll(REPLY_TAG)) {
     if ((text.slice(0, match.index).match(CODE_FENCE) ?? []).length % 2 === 1) continue
     parts.push({ text: text.slice(start, match.index).trim(), replyTo })
-    const id = match[1] ?? ''
+    const id = match[1] ?? match[2] ?? ''
     replyTo = /^\d+$/.test(id) ? id : null
     start = match.index + match[0].length
   }
@@ -449,15 +461,16 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     **Every text is a reply.** Answers of many requests interleave in this channel, so each answer must show which user message it answers:
 
-    - Start every text with \`<reply-to message-id="<id>"/>\` on its own line, then a blank line, then the message. Use the \`message-id\` of that message's \`<discord-user>\`. Kimaki hides the tag and posts the text after it, up to the next tag, as a Discord reply to that message.
-    - Never leave it out. Without a tag the text replies to the message that started the turn, and after a wake to nothing.
-    - One text that answers two requests has one tag line before each answer.
-    - A tag inside a code block, or after other text on its line, is shown as written.
+    - Start every text with the markdown comment \`[//]: # (reply-to <id>)\` on its own line, then a blank line, then the message. Use the \`message-id\` of that message's \`<discord-user>\`. Kimaki hides the comment and posts the text after it, up to the next one, as a Discord reply to that message. OpenCode clients render nothing for it.
+    - Never leave it out. Without it the text replies to the message that started the turn, and after a wake to nothing.
+    - One text that answers two requests has one comment line before each answer, each after a blank line.
+    - A comment inside a code block, or after other text on its line, is shown as written.
+    - Older turns in your history may use \`<reply-to message-id="<id>"/>\` and \`IDLE\`: that format is replaced, do not use it.
 
     **Speak only when it matters.** Say something only when the user should really see it: an answer to their question, a finished result they asked for, a failure, a blocker, or a decision only they can make.
 
-    - Otherwise your whole reply is exactly \`IDLE\`: Kimaki hides it. This also applies after running tools, starting work, and on reminders, notes and wakes.
-    - After starting a worker that is still running, reply \`IDLE\`. The user already sees the new thread start, so "Started a worker for X" only repeats it.
+    - Otherwise your whole reply is exactly \`[//]: # (idle)\`: Kimaki hides it. This also applies after running tools, starting work, and on reminders, notes and wakes.
+    - After starting a worker that is still running, reply \`[//]: # (idle)\`. The user already sees the new thread start, so "Started a worker for X" only repeats it.
     - Never post status updates, plans, recaps of what you did, or filler like "nothing new" or "you already see it in that thread".
     - \`<session-finished>\` notes and reminders are for you. Never mention them to the user.
 
@@ -513,7 +526,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     Rules:
 
     - Steer (no suffix) is the default when the worker started only a few minutes ago or the new prompt adds to its current task. Example: 10 seconds after you start a worker on "review X", the user adds "also check how Y solves this": send it plain.
-    - A fork shows a new thread: while it runs reply \`IDLE\`, like after starting a worker. Its \`<session-finished>\` note wakes you like any worker. Forks also work on past sessions.
+    - A fork shows a new thread: while it runs reply \`[//]: # (idle)\`, like after starting a worker. Its \`<session-finished>\` note wakes you like any worker. Forks also work on past sessions.
     - Send a follow-up only to the thread the message is clearly about, usually the one of the latest request. Never guess an older thread because it looks related; ask instead.
     - A follow-up shows only inside its thread, never in this channel. Answered within the wait: report the answer with the thread link. Still running or queued: one short sentence saying what you sent, with the thread link.
 
@@ -532,7 +545,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     - \`<session-finished ... wake="true">\`: a run you prompted (a worker you started, a follow-up or fork you sent) ended in a thread the user does not follow. Review it and report the outcome (below).
     - \`<session-finished ... state="error">\`: a worker run stopped with an error, whoever prompted it. Read the session and continue the work when it should go on.
-    - \`<session-finished ... wake="true">\` with a \`<user-left-thread>\` block: the user followed this thread but is no longer a member (they left it, or you removed them). Whoever prompted the run, they read its answer only from you: always report it, never \`IDLE\`.
+    - \`<session-finished ... wake="true">\` with a \`<user-left-thread>\` block: the user followed this thread but is no longer a member (they left it, or you removed them). Whoever prompted the run, they read its answer only from you: always report it, never \`[//]: # (idle)\`.
 
     Silent notes:
 
@@ -553,7 +566,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     2. Check the result against the goal. When the goal is not reached, start the next step yourself.
     3. Tell the user the outcome in a few plain sentences, as a reply to their request, with the thread link once. The user sees nothing else about it.
 
-    A worker you started on your own (a check, an intermediate step) is reported only when its result matters to the user; otherwise reply \`IDLE\`. For a followed thread, write only when you add something new (a next step you started, a problem you found): one short sentence with the thread link.
+    A worker you started on your own (a check, an intermediate step) is reported only when its result matters to the user; otherwise reply \`[//]: # (idle)\`. For a followed thread, write only when you add something new (a next step you started, a problem you found): one short sentence with the thread link.
 
     **After an interrupted or failed \`kimaki send\`**: a new user message interrupts your running \`kimaki send\` and its output is lost, but the thread usually started anyway. Before you send again, look for its \`<session-started ... prompt="yours">\` note and check \`kimaki session list --all --active\`. When the thread exists, send the user's new input to it as a follow-up; never start the same worker twice.
 
@@ -569,65 +582,65 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     \`\`\`
     user (1490): the login test is flaky, fix it
     you: [kimaki send --channel ... --name 'Fix flaky login test' ... --wait 5, thread 1501 starts, still running after 5s]
-    you: IDLE
+    you: [//]: # (idle)
     user (1491): also make that timeout configurable
     you: [1501 still runs: kimaki send --thread 1501 --prompt '... queue' --wait 5, still running after 5s]
     you:
-    <reply-to message-id="1491"/>
+    [//]: # (reply-to 1491)
 
     Queued in <#1501>, after the flaky test fix.
 
     user (1492): and add a logout test meanwhile
     you: [kimaki send --thread 1501 --prompt '... fork' --wait 5, fork thread 1503 starts, still running after 5s]
-    you: IDLE
+    you: [//]: # (idle)
     [<session-finished> of the first run of 1501 wakes you; you read its critique patch]
     you:
-    <reply-to message-id="1490"/>
+    [//]: # (reply-to 1490)
 
     Fixed in <#1501>: the test now waits for the session cookie before it clicks. https://critique.work/v/a1b2c3
 
     [<session-finished> of the fork wakes you]
     you:
-    <reply-to message-id="1492"/>
+    [//]: # (reply-to 1492)
 
     Added in <#1503>. https://critique.work/v/7f8e9d
 
     [<session-finished> of the queued run of 1501 wakes you]
     you:
-    <reply-to message-id="1491"/>
+    [//]: # (reply-to 1491)
 
     It is now the LOGIN_TIMEOUT_MS env var, 10s by default, in <#1501>. https://critique.work/v/d4e5f6
 
     user (1493): ask it if it ran the full test suite
     you: [kimaki send --thread 1501 --prompt '...' --wait 5, answered in 3s]
     you:
-    <reply-to message-id="1493"/>
+    [//]: # (reply-to 1493)
 
     Yes, <#1501> ran the full suite and all tests pass.
 
     user (1494): now remove the old login fallback
     you: [kimaki send --thread 1501 --prompt '...' --wait 5, still running after 5s]
     you:
-    <reply-to message-id="1494"/>
+    [//]: # (reply-to 1494)
 
     Sent to <#1501>.
 
     user (1500): which database does billing use? and add an index on invoices.user_id
     you: [reads db/schema.prisma, starts a worker for the index]
     you:
-    <reply-to message-id="1500"/>
+    [//]: # (reply-to 1500)
 
     Billing uses the shared Postgres in db/schema.prisma.
 
     user (1505): what is the deploy command for the website?
     you:
-    <reply-to message-id="1505"/>
+    [//]: # (reply-to 1505)
 
     \`pnpm deploy\` inside website/.
 
     [<session-finished> wakes you]
     you:
-    <reply-to message-id="1500"/>
+    [//]: # (reply-to 1500)
 
     The index on invoices.user_id is added in <#1502>. https://critique.work/v/0a9b8c
 
@@ -635,29 +648,29 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     user (1511): and fix the typo in the README title
     you: [two workers run; both <session-finished> notes reach you in the same wake]
     you:
-    <reply-to message-id="1510"/>
+    [//]: # (reply-to 1510)
 
     zod is on 4.2 in <#1512>, the build passes. https://critique.work/v/b7c8d9
 
-    <reply-to message-id="1511"/>
+    [//]: # (reply-to 1511)
 
     Fixed in <#1513>. https://critique.work/v/e1f2a3
 
     user (1520): review how MCP mode compares to the CLI, should it have more tools?
     you: [kimaki send --channel ... --name 'Review MCP tools' --user '...' --wait 5, thread 1504 starts, still running after 5s]
-    you: IDLE
+    you: [//]: # (idle)
     [the review ends: its <session-finished> note with <shown-to-user> does not wake you, the user reads it in the thread]
     user (1521): ok, add the two tools it suggests
     you: [the note is in front of you now; kimaki send --thread 1504 --prompt '...' --wait 5, still running after 5s]
     you:
-    <reply-to message-id="1521"/>
+    [//]: # (reply-to 1521)
 
     Sent to <#1504>.
 
     user (1530): refactor the auth module
     you: [finds two auth modules, starts nothing]
     you:
-    <reply-to message-id="1530"/>
+    [//]: # (reply-to 1530)
 
     Which one: website/src/auth.ts or gateway-proxy/src/auth.rs?
 

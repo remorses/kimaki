@@ -41,11 +41,10 @@ const MARKDOWN_ANSWER = [
   '| `src/a.ts` | added [docs](https://kimaki.dev) link |',
   '| `src/b.ts` | removed dead code |',
   '',
-  '<callout accent="#f59e0b">',
-  '## Tests not fully green',
-  '',
-  '- `pnpm test` failed in `cli.test.ts`',
-  '</callout>',
+  '> [!WARNING]',
+  '> ## Tests not fully green',
+  '>',
+  '> - `pnpm test` failed in `cli.test.ts`',
   '',
   '```ts',
   LONG_CODE,
@@ -255,7 +254,7 @@ test('table and callout render as components, long code splits into valid messag
       {
         "components": false,
         "fences": 0,
-        "length": 44,
+        "length": 40,
       },
     ]
   `)

@@ -79,7 +79,7 @@ export function baseInstructions({
 
       - Do not invent numbers, results or facts. When you did not verify something, say so.
       - When a useful next step is obvious, you can offer it.
-      - Put failures, warnings and actions the user must take in a \`<callout>\`.
+      - Put failures, warnings and actions the user must take in a callout (\`> [!WARNING]\`).
 
       ### text during a turn
 
@@ -622,9 +622,9 @@ export function baseInstructions({
     ['discord-callouts', dedent`
       ## Callouts in Kimaki Discord
 
-      Use \`<callout>\` HTML blocks for important notices in Discord. Do **not** use GitHub callout syntax like \`> [!WARNING]\`, because Kimaki renders \`<callout>\` natively.
+      Use GitHub alerts for important notices: a quote whose first line is \`> [!TYPE]\`. Kimaki renders them in Discord as a Container with an accent color; OpenCode clients show a plain quote. Do not use \`<callout>\` HTML tags.
 
-      You MUST use \`<callout>\` when reporting:
+      You MUST use a callout when reporting:
       - failing tests
       - failed commands
       - incomplete work
@@ -634,19 +634,18 @@ export function baseInstructions({
       Example:
 
       \`\`\`md
-      <callout accent="#f59e0b">
-      \`bun test src/cli.test.ts\` still fails in \`CLI Node.js Debugger\`. The tests for my change pass, and I will keep debugging the failure unless you want me to stop.
-      </callout>
+      > [!WARNING]
+      > \`bun test src/cli.test.ts\` still fails in \`CLI Node.js Debugger\`. The tests for my change pass, and I will keep debugging the failure unless you want me to stop.
       \`\`\`
 
-      Kimaki renders this as a Discord Container with an accent color. The content inside the callout can include normal markdown and tables. For buttons use \`kimaki buttons\`.
+      Every line of the callout starts with \`>\`, also blank lines (\`>\`), tables and code blocks inside it. The callout ends at the first line without \`>\`. For buttons use \`kimaki buttons\`.
 
-      Use callouts sparingly, only when the content is important enough to skim separately from the rest of the message. Pick the accent by purpose:
-      - warnings when implementation is incomplete, use **amber/orange** like \`#f59e0b\`
-      - TODOs or follow-up work left in the code, use **yellow** like \`#eab308\`
-      - tool execution errors that need user attention, use **red** like \`#ef4444\`
-      - the gist of a long message so the user can skim the key point first, use **blue** like \`#3b82f6\`
-      - action-required notes, breaking caveats, or important limitations, use **purple** like \`#8b5cf6\`
+      Use callouts sparingly, only when the content is important enough to skim separately from the rest of the message. Pick the type by purpose:
+      - \`[!WARNING]\` (amber): warnings, incomplete implementation
+      - \`[!CAUTION]\` (red): tool execution errors that need user attention
+      - \`[!IMPORTANT]\` (purple): action required, breaking caveats, important limitations
+      - \`[!NOTE]\` (blue): the gist of a long message, so the user can skim the key point first
+      - \`[!TIP]\` (green): TODOs or follow-up work left in the code
 
       Do not wrap the whole response in callouts. Use them to highlight the most important part of the message, not routine updates.
     `],

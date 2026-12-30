@@ -83,11 +83,13 @@ test('a turn that posts nothing visible ends without a footer', () => {
   `)
 })
 
-test('any turn that answers IDLE posts no text and no footer', () => {
+test('any turn that answers idle posts no text and no footer, also the older IDLE', () => {
   const turn = loadFixture('tools.events.jsonl').filter((event) => !event.type.startsWith('session.tool.'))
-  const idle = turn.map((event) => (event.type === 'session.text.ended' ? { ...event, data: { ...event.data, text: 'IDLE' } } : event))
-  const visible = replay({ events: idle }).effects.filter((effect) => effect.type === 'markdown' || effect.type === 'footer')
-  expect(visible).toEqual([])
+  for (const text of ['[//]: # (idle)', 'IDLE', '[//]: # (reply-to 123)\n\n[//]: # (IDLE)']) {
+    const idle = turn.map((event) => (event.type === 'session.text.ended' ? { ...event, data: { ...event.data, text } } : event))
+    const visible = replay({ events: idle }).effects.filter((effect) => effect.type === 'markdown' || effect.type === 'footer')
+    expect(visible).toEqual([])
+  }
 })
 
 test('a coordinator turn with tool lines but no text (or only IDLE) posts no footer; a thread turn does', () => {
@@ -751,6 +753,67 @@ test('splitReplies: each tag at a line start begins a reply part; tags in code o
         {
           "replyTo": null,
           "text": "<reply-to id="123"/>Done.",
+        },
+      ],
+    ]
+  `)
+})
+
+test('splitReplies: [//]: # (reply-to ID) markdown comments, mixed with the older tags', () => {
+  const inputs = [
+    '[//]: # (reply-to 123)\n\nDone.\n\n[//]: # (reply-to 456)\n\nSecond.',
+    '[//]: # "reply-to 123"\nDone.',
+    '[//]: # (reply-to 1)\n\nNew.\n\n<reply-to message-id="2"/>\n\nOld.',
+    '[//]: # (reply-to 18957d82-602a-4e2b-b471-837730f3353f)\n\nCLI prompt.',
+    'See [//]: # (reply-to 1) inline.',
+    '```md\n[//]: # (reply-to 1)\n```',
+  ]
+  expect(inputs.map((text) => splitReplies(text))).toMatchInlineSnapshot(`
+    [
+      [
+        {
+          "replyTo": "123",
+          "text": "Done.",
+        },
+        {
+          "replyTo": "456",
+          "text": "Second.",
+        },
+      ],
+      [
+        {
+          "replyTo": "123",
+          "text": "Done.",
+        },
+      ],
+      [
+        {
+          "replyTo": "1",
+          "text": "New.",
+        },
+        {
+          "replyTo": "2",
+          "text": "Old.",
+        },
+      ],
+      [
+        {
+          "replyTo": null,
+          "text": "CLI prompt.",
+        },
+      ],
+      [
+        {
+          "replyTo": null,
+          "text": "See [//]: # (reply-to 1) inline.",
+        },
+      ],
+      [
+        {
+          "replyTo": null,
+          "text": "\`\`\`md
+    [//]: # (reply-to 1)
+    \`\`\`",
         },
       ],
     ]

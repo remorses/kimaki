@@ -2,6 +2,7 @@
 //
 //   text ──splitCallouts (line level, fence aware)──▶ markdown | callout pieces
 //        ──fromMarkdown(gfm)──▶ mdast
+//        ├─ [//]: # (comment)    ──▶ dropped
 //        ├─ table                ──▶ table segment (Components V2 later)
 //        ├─ thematicBreak        ──▶ separator
 //        ├─ heading depth > 3    ──▶ clamped to ###
@@ -53,8 +54,21 @@ export function parseAccent(attributes: string): number | null {
   return null
 }
 
-// Finds <callout accent="..."> ... </callout> blocks outside code fences.
-// Malformed callouts (no closing tag, bad accent) stay plain text.
+// GitHub alerts: a quote that starts with `> [!WARNING]` is a callout with that type's accent.
+// OpenCode clients show it as a plain quote, so models use it instead of <callout> tags.
+const ALERT_ACCENTS = new Map([
+  ['note', 0x3b82f6],
+  ['tip', 0x22c55e],
+  ['important', 0x8b5cf6],
+  ['warning', 0xf59e0b],
+  ['caution', 0xef4444],
+])
+const ALERT_OPEN_RE = /^ {0,3}>[ \t]?\[!(note|tip|important|warning|caution)\][ \t]*(.*)$/i
+const QUOTE_LINE_RE = /^ {0,3}>[ \t]?/
+
+// Finds <callout accent="..."> ... </callout> blocks and GitHub alerts outside code fences.
+// Malformed callouts (no closing tag, bad accent) and empty alerts stay plain text.
+// An alert ends at the first line without `>`; lazy continuation lines are not part of it.
 export function splitCallouts(text: string): Piece[] {
   const lines = text.split('\n')
   const pieces: Piece[] = []
@@ -77,6 +91,21 @@ export function splitCallouts(text: string): Piece[] {
       fence.marker = opening
       pending.push(line)
       continue
+    }
+    // Only the first line of a quote can be an alert marker.
+    const alert = QUOTE_LINE_RE.test(lines[index - 1] ?? '') ? null : line.match(ALERT_OPEN_RE)
+    if (alert) {
+      const body = [alert[2] ?? '']
+      for (let next = index + 1; next < lines.length && QUOTE_LINE_RE.test(lines[next] ?? ''); next++) {
+        body.push((lines[next] ?? '').replace(QUOTE_LINE_RE, ''))
+      }
+      const alertText = body.join('\n').trim()
+      if (alertText) {
+        flush()
+        pieces.push({ kind: 'callout', accent: ALERT_ACCENTS.get((alert[1] ?? '').toLowerCase()) ?? 0, text: alertText })
+        index += body.length - 1
+        continue
+      }
     }
     const open = line.match(CALLOUT_OPEN_RE)
     const accent = open ? parseAccent(open[1] ?? '') : null
@@ -309,6 +338,8 @@ function markdownSegments(text: string, limit: number): Block[] {
   }
   const previous: { end: number | null } = { end: null }
   for (const node of root.children) {
+    // `[//]: # (text)` is a markdown comment: OpenCode clients hide it, Discord would show it.
+    if (node.type === 'definition' && node.label === '//') continue
     const start = node.position?.start.offset ?? 0
     // Keep the original blank lines between nodes, e.g. "Steps:\n- a" stays tight.
     const between = previous.end === null ? '' : text.slice(previous.end, start)

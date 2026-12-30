@@ -340,7 +340,7 @@ test('session read lists the Discord URL of a file a worker uploaded; its note d
     "<session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Screenshot task" context="N tokens" duration="Ns" ended="T" prompt="yours" wake="true">
     Took the screenshot.
     More: kimaki session read ses_worker
-    The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#worker-thread> once. Otherwise reply exactly IDLE.
+    The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#worker-thread> once. Otherwise reply exactly \`[//]: # (idle)\`.
     </session-finished>"
   `)
   const read = await readSessionMarkdown({ client, sessionId: started.sessionId! })
@@ -456,7 +456,7 @@ test('a run the user prompts in a worker thread: a silent prompt note, then a si
     <session-finished sessionID="ses_worker" threadID="worker-thread" state="completed" title="Worker task" context="N tokens" duration="Ns" ended="T" prompt="yours" wake="true">
     Job done in the worker.
     More: kimaki session read ses_worker
-    The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#worker-thread> once. Otherwise reply exactly IDLE.
+    The user sees nothing else about this. When it is work they asked for, a failure or a decision they must make, tell them the outcome in a few plain sentences, with the thread link <#worker-thread> once. Otherwise reply exactly \`[//]: # (idle)\`.
     </session-finished>
 
     <thread-prompt sessionID="ses_worker" threadID="worker-thread" title="Worker task" username="tommy" kind="steer">
@@ -513,7 +513,7 @@ test('a worker run that fails wakes the coordinator, even when the user prompted
     "<session-finished sessionID="ses_worker" threadID="worker-thread" state="error" title="Worker task" context="N tokens" duration="Ns" ended="T" prompt="other" wake="true">
     Request blocked by content filtering policy fail-error
     More: kimaki session read ses_worker
-    This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#worker-thread> once, only when they must act or the work cannot go on. Otherwise reply exactly IDLE.
+    This run stopped with an error before it finished. Read the session, then continue the work if it should go on: a follow-up to the thread when the error was temporary, or a new worker. Tell the user in a few plain sentences, with the thread link <#worker-thread> once, only when they must act or the work cannot go on. Otherwise reply exactly \`[//]: # (idle)\`.
     </session-finished>"
   `)
 })
