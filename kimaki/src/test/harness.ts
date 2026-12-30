@@ -1071,3 +1071,26 @@ export function scriptedTurn({
     },
   ]
 }
+
+// Read state of an ended run in OpenCode clients (TUI tabs, app).
+export async function expectRead({ server, sessionId }: { server: OpencodeTestServer; sessionId: string }) {
+  const client = await server.client()
+  await waitFor({
+    label: `${sessionId} marked viewed`,
+    check: async () => {
+      const { time } = await client.session.get({ sessionID: sessionId })
+      return time.idle !== undefined && time.viewed === time.idle
+    },
+  })
+}
+
+// Call after the run ended. Polls for 200ms that nothing marks it viewed.
+export async function expectUnread({ server, sessionId }: { server: OpencodeTestServer; sessionId: string }) {
+  const client = await server.client()
+  await client.session.wait({ sessionID: sessionId })
+  for (let index = 0; index < 10; index++) {
+    await sleep(20)
+    const { time } = await client.session.get({ sessionID: sessionId })
+    if (time.idle === undefined || (time.viewed ?? 0) >= time.idle) throw new Error(`${sessionId} is not unread: ${JSON.stringify(time)}`)
+  }
+}

@@ -11,12 +11,12 @@ import { sessionEventsFile } from './session-events.ts'
 import {
   OTHER_USER_ID,
   TEST_USER_ID,
+  expectRead,
   seedProjectChannel,
   startOpencodeTestServer,
   startTestBot,
   startTwin,
   tempDataDir,
-  waitFor,
   waitForFooter,
   warmUp,
   type OpencodeTestServer,
@@ -175,14 +175,7 @@ test('channel message creates a thread with reply and footer, follow-up continue
   ])
 
   // Posted to Discord, so OpenCode clients (TUI tabs, app) no longer show it unread.
-  const session = await waitFor({
-    label: 'session marked viewed',
-    check: async () => {
-      const info = await bot.opencode.endpoint!.client.session.get({ sessionID: rows[0]!.session_id })
-      return info.time.viewed !== undefined && info.time.viewed === info.time.idle && info
-    },
-  })
-  expect(session.time.idle).toBeGreaterThan(0)
+  await expectRead({ server, sessionId: rows[0]!.session_id })
 })
 
 test('a reply with a Discord media URL keeps its embed, other lines stay suppressed', async () => {

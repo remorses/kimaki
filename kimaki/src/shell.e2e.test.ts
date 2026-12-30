@@ -9,6 +9,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { BotHandle } from './main.ts'
 import {
   TEST_USER_ID,
+  expectRead,
   seedProjectChannel,
   slowTextMatcher,
   startOpencodeTestServer,
@@ -155,6 +156,7 @@ test('!cmd in a thread runs there; /abort kills a running command', async () => 
 test('/command args runs an OpenCode command; unknown names are plain text', async () => {
   const thread = await newThread('/review cmd-marker')
   await waitForFooter({ discord: twin.discord, threadId: thread.id })
+  await expectRead({ server, sessionId: bot.store.getState().roots[thread.id]! })
   await twin.discord.thread(thread.id).user(TEST_USER_ID).sendMessage({ content: '/nope unknown-marker' })
   await waitForFooter({ discord: twin.discord, threadId: thread.id, count: 2 })
   expect(await twin.discord.thread(thread.id).text()).toMatchInlineSnapshot(`

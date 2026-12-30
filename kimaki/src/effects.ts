@@ -210,7 +210,7 @@ function drop(effects: readonly Effect[]) {
   }
 }
 
-export type MarkViewed = (input: { sessionId: string; idle: number }) => Promise<Error | void>
+export type MarkViewed = (input: { sessionId: string; idle: number; commandAt: number | null }) => Promise<Error | void>
 // A posted message of a btw answer: a Discord reply to it continues that btw session.
 export type RecordBtwMessage = (input: { messageId: string; sessionId: string }) => Promise<Error | void>
 

@@ -13,6 +13,8 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { BotHandle } from './main.ts'
 import {
   TEST_USER_ID,
+  expectRead,
+  expectUnread,
   seedProjectChannel,
   slowTextMatcher,
   startOpencodeTestServer,
@@ -20,6 +22,7 @@ import {
   startTwin,
   tempDataDir,
   textParts,
+  waitFor,
   waitForBotMessageContaining,
   waitForFooter,
   warmUp,
@@ -186,6 +189,67 @@ test('. queue on an idle thread runs at once, like a plain message', async () =>
     Nothing waits idle-marker. queue
     --- from: assistant (TestBot)
     idle ok
-    -# *main ⋅ Ns ⋅ Nk tok ⋅ deterministic-v2*"
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
+  `)
+})
+
+test('a run is marked read in OpenCode only when its latest prompt came from Kimaki', async () => {
+  const { discord } = twin
+  // The thread name is in every Discord prompt: slow-marker has the lowest priority, so later markers win.
+  const thread = await startSlowThread('Read state')
+  await waitForFooter({ discord, threadId: thread.id })
+  const sessionId = rootOf(thread.id)
+  const client = await server.client()
+  await expectRead({ server, sessionId })
+
+  await client.session.prompt({ sessionID: sessionId, text: 'TUI idle-marker' })
+  await waitForFooter({ discord, threadId: thread.id, count: 2 })
+  await expectUnread({ server, sessionId })
+  // A background result continues the TUI prompt.
+  await client.session.synthetic({ sessionID: sessionId, text: 'Synthetic idle-marker' })
+  await waitForFooter({ discord, threadId: thread.id, count: 3 })
+  await expectUnread({ server, sessionId })
+
+  await exec(process.execPath, ['--import', 'tsx', path.resolve('src/cli.ts'), 'send', '--thread', thread.id, '--prompt', 'CLI idle-marker', '--data-dir', dataDir], {
+    env: { ...process.env, KIMAKI_LOCK_PORT: String(bot.lock.port) },
+  })
+  await waitForFooter({ discord, threadId: thread.id, count: 4 })
+  await expectRead({ server, sessionId })
+  await client.session.synthetic({ sessionID: sessionId, text: 'Synthetic idle-marker' })
+  await waitForFooter({ discord, threadId: thread.id, count: 5 })
+  await expectRead({ server, sessionId })
+
+  // Both prompts run in one execution: the queued one is the latest.
+  await discord.thread(thread.id).user(TEST_USER_ID).sendMessage({ content: 'Again slow-marker' })
+  await waitFor({ label: 'slow run', check: async () => sessionId in (await client.session.active()) })
+  await client.session.prompt({ sessionID: sessionId, text: 'TUI queued-one', delivery: 'queue' })
+  await waitForFooter({ discord, threadId: thread.id, count: 7 })
+  await expectUnread({ server, sessionId })
+  expect(await discord.thread(thread.id).text()).toMatchInlineSnapshot(`
+    "--- from: user (tommy)
+    Read state slow-marker
+    --- from: assistant (TestBot)
+    -# *using deterministic-provider/deterministic-v2 ⋅ build*
+    slow-done
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
+    -# » **user:** TUI idle-marker
+    idle ok
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
+    idle ok
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
+    -# » **CLI:** CLI idle-marker
+    idle ok
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
+    idle ok
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
+    --- from: user (tommy)
+    Again slow-marker
+    --- from: assistant (TestBot)
+    -# » **user:** TUI queued-one
+    slow-done
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*
+    -# Queued message sent
+    queued one ok
+    -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
 })

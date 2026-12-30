@@ -10,6 +10,8 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { BotHandle } from './main.ts'
 import {
   TEST_USER_ID,
+  expectRead,
+  expectUnread,
   seedProjectChannel,
   slowTextMatcher,
   startOpencodeTestServer,
@@ -151,13 +153,13 @@ test('. btw answers as a reply in the same thread while the run continues; repli
   expect(info.title).toBe('btw: What is 2+2 side-marker')
   expect(info.metadata?.['kimaki']).toMatchObject({ threadId: source.id, btw: true, dataDir, lockPort: expect.any(Number) })
   // Its answers are in Discord, so OpenCode clients do not show the btw unread.
-  await waitFor({
-    label: 'btw marked viewed',
-    check: async () => {
-      const latest = await (await server.client()).session.get({ sessionID: btw })
-      return latest.time.idle !== undefined && latest.time.viewed === latest.time.idle
-    },
-  })
+  await expectRead({ server, sessionId: btw })
+  // Continued in the TUI it stays unread there, until the next prompt from Discord.
+  await (await server.client()).session.prompt({ sessionID: btw, text: 'From the TUI side-marker' })
+  await expectUnread({ server, sessionId: btw })
+  await user.sendMessage({ content: 'And 5+5 again-marker', messageReference: { message_id: follow.id, channel_id: source.id } })
+  await waitFor({ label: 'last btw prompt', check: async () => (await prompts(btw)).at(-1) === 'And 5+5 again-marker' })
+  await expectRead({ server, sessionId: btw })
 })
 
 test('. fork forks into a new thread while the source run continues', async () => {

@@ -22,6 +22,7 @@ import { installShim, type LockServer } from './lock-server.ts'
 import { createLogger } from './logger.ts'
 import { createAutomationThreads } from './automation-threads.ts'
 import { createCoordinatorNotes } from './coordinator.ts'
+import { answersKimaki } from './queue.ts'
 import { installPluginShim, watchOpencode, type OpencodeEndpoint } from './opencode-server.ts'
 import { countUserProjects, defaultMachineName } from './project.ts'
 import { createScheduler, systemClock, type Clock } from './scheduler.ts'
@@ -36,6 +37,8 @@ import { createVoiceCalls, type RealtimeBaseUrls } from './voice-call.ts'
 const logger = createLogger('MAIN')
 // The close handshake takes ~120ms to Discord and to gateway-proxy.
 const DISCORD_CLOSE_WAIT_MS = 500
+// Latest user messages read to find a run's prompt: enough to skip notes and prompts sent after the run.
+const RUN_PROMPT_CANDIDATES = 10
 
 export type StartBotOptions = {
   dataDir: string
@@ -158,7 +161,11 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
   const effects = createEffectsRunner({
     discord,
     // Viewed effects come from OpenCode events, so `opencode` below is always set by then.
-    markViewed: async ({ sessionId, idle }) => {
+    markViewed: async ({ sessionId, idle, commandAt }) => {
+      const prompts = await oc({ opencode }, 'read run prompt', (client) => client.message.list({ sessionID: sessionId, type: 'user', order: 'desc', limit: RUN_PROMPT_CANDIDATES }))
+      if (prompts instanceof Error) return prompts
+      // A run of another client (TUI, app) stays unread there.
+      if (!answersKimaki({ prompts: prompts.data, idle, commandAt })) return
       const result = await oc({ opencode }, 'mark session viewed', (client) => client.session.view({ sessionID: sessionId, idle }))
       if (result instanceof Error) return result
     },

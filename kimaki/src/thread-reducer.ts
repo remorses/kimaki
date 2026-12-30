@@ -157,6 +157,8 @@ export type ThreadView = {
   // without Discord metadata is its expanded prompt, shown as the typed command.
   // `echo` is set when no Discord message shows the command (CLI, routines).
   commandPending: { text: string; username: string; messageId: string | null; echo: string | null } | null
+  // When the last OpenCode command Kimaki ran started: its prompt was delivered, or its subagent created.
+  commandAt: number | null
   // Questions and permission requests waiting for the user (root and children).
   forms: Readonly<Record<string, PendingForm>>
   permissions: Readonly<Record<string, PendingPermission>>
@@ -191,9 +193,10 @@ export type Effect =
   // The bot's own reactions on `messageId`, or on the first message `show` posted under `key`:
   // each of `remove` comes off, then `add` goes on, then `reply` replies to that message. `final` forgets `key`.
   | { type: 'react'; key: string; messageId: string | null; add: string | null; remove: readonly string[]; final: boolean; reply?: string }
-  // Marks the root execution that went idle at `idle` as read in OpenCode, once
-  // the lines before it are posted. Bots cannot see Discord read state.
-  | { type: 'viewed'; sessionId: string; idle: number }
+  // Marks the root or btw execution that went idle at `idle` as read in OpenCode, once the lines before
+  // it are posted. Bots cannot see Discord read state. Only when it answers a prompt from Kimaki: the
+  // executor reads that from the session (answersKimaki), so it holds after a restart or a lost connection.
+  | { type: 'viewed'; sessionId: string; idle: number; commandAt: number | null }
 
 export type Emit = (effect: Effect) => void
 
@@ -299,6 +302,7 @@ export function emptyView({
     compacted: false,
     inbox: [],
     commandPending: null,
+    commandAt: null,
     forms: {},
     permissions: {},
     btws: Object.fromEntries(btws.map((id) => [id, newBtw()])),
@@ -466,7 +470,10 @@ function applyOpencode({ draft, event, prefs, emit }: Context & { event: V2Event
     if (parentID !== draft.sessionId && !draft.children[parentID]) return
     draft.children[sessionID] = { agent: event.data.agent ?? 'subagent', description: '', background: false, running: false }
     // A subagent command prompts its child, never the root.
-    if (parentID === draft.sessionId) draft.commandPending = null
+    if (parentID === draft.sessionId && draft.commandPending) {
+      draft.commandPending = null
+      draft.commandAt = event.created
+    }
     return
   }
   // A new user message dismisses the agent's pending buttons and upload requests. A note does not answer them.
@@ -560,21 +567,21 @@ function applyBtw({ draft, emit, event, btwId }: Pick<Context, 'draft' | 'emit'>
       btw.answer.text = [btw.answer.text, ...parts].filter(Boolean).join('\n\n')
       return show({ key: btw.answer.key, text: btw.answer.text, replyTo: btw.answer.replyTo, final: false })
     }
-    // Its answer is in Discord, so OpenCode clients stop showing it unread, like the root.
+    // An answer to Kimaki is read in Discord, so OpenCode clients stop showing it unread, like the root.
     case 'session.execution.succeeded':
       btw.running = false
       endAnswer({ empty: asSubtext('btw ended without an answer') })
-      emit({ type: 'viewed', sessionId: btwId, idle: event.created })
+      emit({ type: 'viewed', sessionId: btwId, idle: event.created, commandAt: null })
       return
     case 'session.execution.interrupted':
       btw.running = false
       endAnswer({ empty: asSubtext('btw interrupted') })
-      if (event.data.reason !== 'shutdown') emit({ type: 'viewed', sessionId: btwId, idle: event.created })
+      if (event.data.reason !== 'shutdown') emit({ type: 'viewed', sessionId: btwId, idle: event.created, commandAt: null })
       return
     case 'session.execution.failed':
       btw.running = false
       endAnswer({ empty: '', error: formatError(`btw failed: ${event.data.error.message}`) })
-      emit({ type: 'viewed', sessionId: btwId, idle: event.created })
+      emit({ type: 'viewed', sessionId: btwId, idle: event.created, commandAt: null })
       return
   }
 }
@@ -678,7 +685,7 @@ function applyRoot(context: Context & { event: V2Event }) {
       if (draft.turn) emitFooter({ ...context, turn: draft.turn, at: event.created, notify: !draft.turn.slept })
       draft.turn = null
       draft.lastKind = null
-      emit({ type: 'viewed', sessionId: draft.sessionId, idle: event.created })
+      emit({ type: 'viewed', sessionId: draft.sessionId, idle: event.created, commandAt: draft.commandAt })
       return
     }
     case 'session.execution.failed':
@@ -686,14 +693,14 @@ function applyRoot(context: Context & { event: V2Event }) {
       draft.turn = null
       draft.lastKind = null
       emit({ type: 'send', text: formatError(event.data.error.message), notify: true })
-      emit({ type: 'viewed', sessionId: draft.sessionId, idle: event.created })
+      emit({ type: 'viewed', sessionId: draft.sessionId, idle: event.created, commandAt: draft.commandAt })
       return
     case 'session.execution.interrupted':
       endCompaction(context)
       draft.turn = null
       draft.lastKind = null
       // A shutdown does not make the session idle in OpenCode.
-      if (event.data.reason !== 'shutdown') emit({ type: 'viewed', sessionId: draft.sessionId, idle: event.created })
+      if (event.data.reason !== 'shutdown') emit({ type: 'viewed', sessionId: draft.sessionId, idle: event.created, commandAt: draft.commandAt })
       return
     case 'session.inbox.enqueued':
       return enqueueInput({ draft, emit, data: event.data, busy: isBusy(draft) })
@@ -705,6 +712,7 @@ function applyRoot(context: Context & { event: V2Event }) {
       // Each user prompt the run takes gets its own reply; synthetic items keep the current one.
       // An acked item's "Queued message sent" reply already marks where its answer starts.
       if (item && draft.turn) draft.turn.replyTo = item.acked ? null : item.replyTo
+      if (item?.command) draft.commandAt = event.created
       if (queued && draft.turn?.model) {
         emitFooter({ ...context, turn: draft.turn, at: event.created, notify: false })
         draft.turn.startedAt = event.created

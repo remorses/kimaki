@@ -53,6 +53,7 @@ test('text-only turn: banner, text, typing, footer with context tokens', () => {
         "type": "footer",
       },
       {
+        "commandAt": null,
         "idle": 1790766377050,
         "sessionId": "ses_f0e01dc7bffelNzR27kKXbTrdG",
         "type": "viewed",
@@ -187,6 +188,7 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
       {
         "idle": 1790766552199,
         "sessionId": "ses_f0dfeef78ffeZ3za5UGCaeop1t",
+        "commandAt": null,
         "type": "viewed",
       },
     ]
@@ -213,6 +215,7 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
       {
         "idle": 1790766554479,
         "sessionId": "ses_f0dfeef78ffeZ3za5UGCaeop1t",
+        "commandAt": null,
         "type": "viewed",
       },
       {
@@ -253,6 +256,7 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
       {
         "idle": 1790766556670,
         "sessionId": "ses_f0dfeef78ffeZ3za5UGCaeop1t",
+        "commandAt": null,
         "type": "viewed",
       },
     ]

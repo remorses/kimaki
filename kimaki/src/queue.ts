@@ -18,7 +18,7 @@
 // message (/queue, CLI, TUI, routines) are removed with /clear-queue.
 // The Discord handlers live in ingress.ts: this file must not import writers.
 
-import type { JsonValue, SessionInboxInfo, V2Event } from '@opencode/client'
+import type { JsonValue, SessionInboxInfo, SessionMessageInfo, V2Event } from '@opencode/client'
 import type { Draft } from 'immer'
 
 import { automationPrompt } from './automations.ts'
@@ -47,6 +47,8 @@ export type PendingInput = {
   echo: string | null
   // `kimaki send --notify-only` to a thread: waits for the next run without starting one.
   note: boolean
+  // The expanded prompt of an OpenCode command Kimaki ran (kimaki.command).
+  command: boolean
 }
 
 export function queuedItems(view: Pick<ThreadView, 'inbox'>): readonly PendingInput[] {
@@ -62,14 +64,22 @@ export function discordMessageId(messageId: string): string | null {
   return /^\d+$/.test(messageId) ? messageId : null
 }
 
+type PromptMetadata = { readonly [key: string]: JsonValue }
+
+// metadata.discord of a prompt Kimaki sent (prompt.ts). Null: sent from another client (TUI, app, phone).
+function discordOf(metadata: PromptMetadata | undefined): PromptMetadata | null {
+  const discord = metadata?.['discord']
+  return discord && typeof discord === 'object' && !Array.isArray(discord) ? discord : null
+}
+
 // Who sent an inbox prompt and how the thread shows it. Also read for btw prompts (thread-reducer.ts).
-export function promptFields({ payload, channelId }: { payload: { text: string; metadata?: { readonly [key: string]: JsonValue } }; channelId: string }) {
+export function promptFields({ payload, channelId }: { payload: { text: string; metadata?: PromptMetadata }; channelId: string }) {
   const text = stripTurnContext(payload.text)
-  const discord = payload.metadata?.['discord']
+  const discord = discordOf(payload.metadata)
   const automation = automationPrompt(payload)
   if (automation) return { external: false, text, username: null, messageId: null, replyTo: null, echo: formatAutomation(automation), note: false }
   // Sent outside Discord (TUI, other clients): echo it like V1 external sync did.
-  if (!discord || typeof discord !== 'object' || Array.isArray(discord)) {
+  if (!discord) {
     return { external: true, text, username: null, messageId: null, replyTo: null, echo: text.trim() ? formatEcho({ username: 'user', text }) : null, note: false }
   }
   const username = discord['username']
@@ -89,8 +99,18 @@ export function promptFields({ payload, channelId }: { payload: { text: string; 
   }
 }
 
-export function isNote(metadata: { readonly [key: string]: JsonValue } | undefined): boolean {
+export function isNote(metadata: PromptMetadata | undefined): boolean {
   return metadata?.['note'] === true
+}
+
+// The run that ended at `idle` answers a prompt from Kimaki, so its user reads it in Discord.
+// `prompts`: the session's latest user messages, newest first; their time is their delivery.
+// `commandAt`: when Kimaki's last OpenCode command started: its stored prompt has no metadata.
+// A note asks for no answer, so it does not count. False when the sender is unknown.
+export function answersKimaki({ prompts, idle, commandAt }: { prompts: readonly SessionMessageInfo[]; idle: number; commandAt: number | null }): boolean {
+  const last = prompts.find((message) => message.type === 'user' && message.time.created <= idle && !isNote(message.metadata))
+  if (commandAt !== null && commandAt >= (last?.time.created ?? 0)) return true
+  return discordOf(last?.metadata) !== null
 }
 
 function echoLine({ username, text }: { username: string | null; text: string }): string {
@@ -203,7 +223,7 @@ export function enqueueInput(
   const meta = command ? { ...fields, ...command } : fields
   // Idle with nothing pending: OpenCode runs it at once, like a normal message.
   const acked = item.delivery === 'queue' && (busy || draft.inbox.length > 0)
-  const pending: PendingInput = { inboxID, delivery: item.delivery, ...meta, acked }
+  const pending: PendingInput = { inboxID, delivery: item.delivery, ...meta, acked, command: command !== null }
   // An edit of a queued message: its ⏳ is already there.
   const edit = item.delivery === 'queue' && replacement(draft, pending)
   draft.inbox.push(pending)
@@ -260,7 +280,7 @@ export function hydrateQueue(slice: Slice & { inbox: readonly SessionInboxInfo[]
       return { ...existing, delivery: 'steer' }
     }
     const { external: _external, ...fields } = promptFields({ payload: item.payload, channelId: draft.channelId })
-    return { inboxID: item.id, delivery: item.delivery, ...fields, acked: item.delivery === 'queue' }
+    return { inboxID: item.id, delivery: item.delivery, ...fields, acked: item.delivery === 'queue', command: false }
   })
   // Gone while disconnected, sent or removed: only the queued reaction is known to be wrong,
   // unless an edit replaced the item and still waits.
