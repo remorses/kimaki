@@ -1058,6 +1058,15 @@ const OPENCODE_SESSION_ID = /^ses_[A-Za-z0-9]{26}$/
 
 // The OpenCode desktop, iOS and Android apps all open opencode://session/<id>.
 // The page jumps there at once; the button and fallback text cover a blocked or missing app.
+//
+// It closes itself once the app is open. Browsers do not report that, and Chrome's "Open
+// OpenCode?" prompt blurs the page just like the app does. Closing the tab cancels that prompt,
+// so a blur alone never closes it. Under the prompt the page gets no pointer events (checked in
+// Chrome 159 on macOS), so one of these must follow the blur:
+//   - a pointer event without focus: the prompt was accepted and the app is in front
+//   - the page is hidden: the app covers it, or the user went to another tab
+//   - a pointer event after a long absence: the app opened with no prompt ("always allow") and
+//     the user came back. The browser is remembered, so next time a timer closes the tab.
 function openInOpencodePage(sessionId: string): string {
   const deepLink = `opencode://session/${sessionId}`
   return `<!doctype html>
@@ -1086,10 +1095,46 @@ function openInOpencodePage(sessionId: string): string {
 <main>
   <h1>Open in OpenCode</h1>
   <a class="button" href="${deepLink}">Open session in OpenCode</a>
+  <p>You can close this tab once OpenCode is open.</p>
   <p>Nothing happened? Install the <a href="https://opencode.ai/download">OpenCode app</a> for desktop, iPhone or Android, or attach from a terminal:</p>
   <p><code>opencode --session ${sessionId}</code></p>
 </main>
-<script>location.href = ${JSON.stringify(deepLink)}</script>
+<script>
+  const LAUNCH_MS = 3000 // a later blur is the user leaving, not the app starting
+  const AWAY_MS = 30000 // a shorter absence can be a prompt that waits for an answer
+  const NO_PROMPT = 'opencode-no-prompt'
+  let launchedAt = Date.now()
+  let leftAt = 0
+  let cameBack = false
+  let closeTimer
+
+  addEventListener('blur', () => {
+    if (Date.now() - launchedAt > LAUNCH_MS) return
+    leftAt = Date.now()
+    if (localStorage.getItem(NO_PROMPT)) closeTimer = setTimeout(() => window.close(), AWAY_MS)
+  })
+  addEventListener('focus', () => {
+    clearTimeout(closeTimer)
+    if (!leftAt) return
+    cameBack = Date.now() - leftAt > AWAY_MS || localStorage.getItem(NO_PROMPT) !== null
+    leftAt = 0
+    // An accepted prompt gives focus back until the app is up.
+    launchedAt = Date.now()
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && (leftAt || cameBack)) window.close()
+  })
+  function onPointer() {
+    if (!leftAt && !cameBack) return
+    if (document.hasFocus()) localStorage.setItem(NO_PROMPT, '1')
+    else localStorage.removeItem(NO_PROMPT)
+    window.close()
+  }
+  document.addEventListener('pointerover', onPointer)
+  document.addEventListener('pointermove', onPointer)
+  document.querySelector('a.button').addEventListener('click', () => { launchedAt = Date.now() })
+  location.href = ${JSON.stringify(deepLink)}
+</script>
 </body>
 </html>
 `
