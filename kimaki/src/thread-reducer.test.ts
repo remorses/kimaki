@@ -186,9 +186,9 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
         "type": "send",
       },
       {
+        "commandAt": null,
         "idle": 1790766552199,
         "sessionId": "ses_f0dfeef78ffeZ3za5UGCaeop1t",
-        "commandAt": null,
         "type": "viewed",
       },
     ]
@@ -213,9 +213,9 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
         "type": "typing",
       },
       {
+        "commandAt": null,
         "idle": 1790766554479,
         "sessionId": "ses_f0dfeef78ffeZ3za5UGCaeop1t",
-        "commandAt": null,
         "type": "viewed",
       },
       {
@@ -254,9 +254,9 @@ test('execution failure shows the error and no footer, interrupt shows nothing',
         "type": "footer",
       },
       {
+        "commandAt": null,
         "idle": 1790766556670,
         "sessionId": "ses_f0dfeef78ffeZ3za5UGCaeop1t",
-        "commandAt": null,
         "type": "viewed",
       },
     ]
