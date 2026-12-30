@@ -1,0 +1,37 @@
+flowchart TB
+  subgraph inputs["Subrun · Website and events"]
+    U["Browser<br/>Sign in with GrokBot"]:::green
+    I["GitHub App<br/>Selected repositories"]:::purple
+    T["Cron · every minute<br/>Recover missed events"]:::amber
+  end
+  subgraph cf["Cloudflare · One Spiceflow Worker"]
+    B["Better Auth<br/>Verification + sessions"]:::blue
+    H["GitHub integration<br/>Install checks + signed webhooks"]:::blue
+    W["Spiceflow<br/>Dashboard · dispatch · claims"]:::blue
+    B --> W
+    H --> W
+  end
+  subgraph data["PlanetScale · One database"]
+    P[("Postgres<br/>Users · grants · repos<br/>Jobs = queue + history")]:::amber
+  end
+  subgraph bot["GrokBot · Subscription"]
+    A["CI agent<br/>Run command and wait"]:::purple
+    subgraph vm["Cloud VM · No pairing"]
+      L["Node launcher<br/>One-use claim · 120s"]:::green
+      R["Official Actions runner<br/>One job · clean up"]:::green
+    end
+  end
+  subgraph gh["GitHub · Actions"]
+    J["Repository API<br/>One runner config"]:::purple
+    G["Job assignment<br/>Logs · artifacts · result"]:::purple
+  end
+  U -->|browser approval| B
+  I -->|subrun-grok| H
+  T --> W
+  W <-->|Drizzle via Hyperdrive| P
+  W -->|one prompt| A
+  A -->|foreground| L
+  L <-->|HTTPS claim and reply| W
+  W <-->|JIT registration| J
+  L -->|temporary config| R
+  R -->|outbound HTTPS| G

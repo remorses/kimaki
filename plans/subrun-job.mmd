@@ -1,0 +1,38 @@
+sequenceDiagram
+  participant G as GitHub
+  participant W as Spiceflow Worker
+  participant P as Postgres
+  participant B as GrokBot CI
+  participant L as VM · Launcher
+  participant R as VM · Runner
+  rect rgb(235,244,255)
+    Note over G,R: Subrun · One job after Better Auth sign-in and GitHub installation
+    G->>W: Signed workflow_job.queued
+    W->>P: Persist demand and reserve free account
+    P-->>W: Commit before external calls
+    W-->>G: 202 Accepted
+    W->>B: One fixed prompt + opaque token
+    B->>L: Verify launcher and wait for exit
+  end
+  rect rgb(255,244,220)
+    Note over W,L: No login cookie or JWT on the machine
+    L->>W: POST claim over HTTPS
+    W->>P: Consume once if active and under 120 seconds
+    P-->>W: Account, repository and label
+    W->>G: Recheck access and request JIT configuration
+    G-->>W: Runner ID and configuration
+    W-->>L: Configuration and cleanup receipt
+  end
+  rect rgb(234,249,239)
+    L->>R: Start one runner
+    R->>G: Acquire matching job and stream logs
+    G->>W: Assignment and completion webhooks
+    W->>P: Save actual job ID and GitHub result
+    R-->>L: Exit
+    L->>W: Report cleanup with receipt
+    W->>P: Release once reconciled and take next job
+  end
+  opt Missed event or expired launch
+    W->>P: Cron finds overdue jobs
+    W->>G: Reconcile before retry
+  end
