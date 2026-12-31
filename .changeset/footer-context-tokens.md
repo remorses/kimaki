@@ -1,5 +1,4 @@
 ---
-'kimaki': minor
 'discord-digital-twin': patch
 'website': patch
 ---

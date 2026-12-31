@@ -1,5 +1,125 @@
 # Changelog
 
+## 1.14.0
+
+1. **Every OpenCode automation run gets its own Discord thread.** An automation starts an agent on an MCP event (for example a new Strada error) or on a timer. Ask for one in any session:
+
+   ```
+   Watch new Strada errors of my-app. For each one, find the root cause and mention me when it needs a fix.
+   ```
+
+   Every run that starts a subagent now opens its own thread in the channel and shows what triggered it. Before, only its tool lines showed in the thread of the session that made the automation, and its answer never showed.
+
+   ```
+   -# ◼︎ automation *Strada errors* triggered by strada/issue.alert
+   -# ┣ **New issue: TypeError in checkout**
+   -# ┣ project: my-app ⋅ reason: first_seen ⋅ exception type: TypeError
+   -# ┣ count: 3
+   -# ┗ prompt: Find the root cause...
+   ```
+
+   - Reply in the thread to continue the run. `/abort` in it stops only that run, and `/abort` in the thread that made the automation leaves its runs alone.
+   - You are not added to every thread: the agent mentions you when something matters. When a run waits for a permission or a question, Kimaki adds you.
+   - An automation without a subagent target runs in its session, which now shows the same trigger lines before the answer.
+   - Runs that started while Kimaki was stopped get their threads on the next start (last 24 hours, 5 newest per automation).
+   - Kimaki pauses an automation that starts more than 10 runs in 10 minutes and tells you.
+   - In a coordinator channel a failed run wakes the coordinator, a successful one does not.
+
+   Automations made in a session outside Kimaki get no thread. Docs: https://kimaki.dev/docs/features/automations
+
+2. **Kimaki markup looks clean in other OpenCode clients** (TUI, desktop, web, iOS). They show the same session text, and the old XML-like tags showed as raw text, or in the desktop app hid the callout text completely.
+
+   | Markup | Before | Now |
+   | --- | --- | --- |
+   | callout | `<callout accent="#f59e0b">…</callout>` | GitHub alert `> [!WARNING]` |
+   | coordinator reply target | `<reply-to message-id="1490"/>` | `[//]: # (reply-to 1490)` |
+   | coordinator has nothing to say | `IDLE` | `[//]: # (idle)` |
+
+   ```md
+   [//]: # (reply-to 1490)
+
+   Fixed the login test.
+
+   > [!WARNING]
+   > `pnpm test` still fails in `auth.e2e.test.ts`.
+   ```
+
+   - Callouts are GitHub alerts. Discord still shows an accented container: `[!NOTE]` blue, `[!TIP]` green, `[!IMPORTANT]` purple, `[!WARNING]` amber, `[!CAUTION]` red. Tables and code blocks work inside, with `>` on every line.
+   - `[//]: # (...)` is a markdown comment: OpenCode clients render nothing for it, and Kimaki removes it before posting to Discord.
+   - The old forms still work, so existing sessions keep rendering correctly. Replaying a coordinator session (`/resume`, `/fork`) no longer posts its `IDLE` answers.
+
+3. **Queue status shows as reactions on your message instead of extra messages.**
+
+   | Reaction | Meaning |
+   | --- | --- |
+   | ⏳ | waits in the queue |
+   | 🗑️ | removed with `/clear-queue` or `/abort` |
+   | 🔒 | you edited a message that already ran, the edit was not applied |
+
+   Editing a queued message still replaces its queued text (it moves to the end of the queue), now silently. When a queued message starts, the ⏳ goes and Kimaki replies `-# Queued message sent` to it, so it is clear where the answer starts. Prompts queued from `kimaki send`, routines or the OpenCode TUI post their text once, and the reactions and the reply go to that message.
+
+4. **A question that blocks a queued message expires after 10 minutes.** The agent's `question` tool stops the run until someone answers, so a message queued with `/queue` or `. queue` never ran while a question waited. Now:
+
+   ```
+   **Color**
+   Which color do you prefer?
+   ✗ _expired after 10 minutes: a queued message runs instead_
+   ↳ -# Queued message sent
+   working on the queued message
+   ```
+
+   The queued message runs in the same run, and the agent reads that the question expired. A question with nothing queued still waits for your answer. Meanwhile Kimaki keeps the prompt cache warm, so the queued message reads a warm cache.
+
+5. **`kimaki send --notify-only` works with `--thread` and `--session`**: it adds the prompt to that session as a note without starting a model run.
+
+   ```bash
+   kimaki send --thread <thread-id> --prompt 'FYI: docs/plan.md moved to https://gist.github.com/...' --notify-only
+   ```
+
+   The note shows in the thread as `» CLI note: ...` and waits in the session inbox. The session reads it at the start of its next run, or at its next step when it is running. A note never makes the session answer it alone. `--model`, `--variant` and `--wait` are rejected with `--notify-only`, and so is a note to a btw session.
+
+6. **The coordinator knows every prompt of its channel's threads**, also the ones it did not send. The first prompt of a thread or fork you start yourself reaches it as a silent `<session-started prompt="other">` note with the prompt text. Later prompts in a worker thread, also from `kimaki send` in another project or a routine, reach it as a silent `<thread-prompt>` note. The notes never wake the coordinator: it reads them with your next message.
+
+7. **`/session-id` shows an Open in OpenCode link** next to the TUI attach command. The link goes to a kimaki.dev page that opens `opencode://session/<id>` in the OpenCode desktop, iOS and Android apps, then closes its tab. It also shows a download link and the `opencode --session` command when the app is missing. The desktop app needs a December 2026 or newer build.
+
+8. **The footer shows the context size in tokens** instead of a percent of the model's window, rounded to the nearest 10k. It now also shows for models without a known context limit.
+
+   ```
+   -# *fix-login ⋅ 2m 30s ⋅ 71% ⋅ claude-opus-4-6*        <- before
+   -# *fix-login ⋅ 2m 30s ⋅ 410k ⋅ claude-opus-4-6*       <- now
+   ```
+
+9. **Markdown horizontal rules** (`---`, `***`, `___`) render as native Discord dividers. The text around them stays full width.
+
+10. **A btw reply shows at once.** After a `. btw` or `/btw` question Kimaki posts `-# starting side chat...` as a reply right away, then edits it into the answer. A long answer continues in more replies, and a failure turns it into `✗ btw failed: ...`. A reply to a `/btw` echo sent right after the command now always continues that btw and never interrupts the main session.
+
+11. **Local file links in answers open on GitHub** at the linked checkout's current branch, with the label and line range kept. If Kimaki cannot resolve the file or the GitHub remote, only the label shows.
+
+12. **Sessions are marked read in OpenCode only when Kimaki sent their latest prompt.** You can use Discord and OpenCode on the same session:
+
+    | Latest prompt of the run | OpenCode TUI tabs and app |
+    | --- | --- |
+    | Discord or Kimaki CLI | read, the answer is already in Discord |
+    | OpenCode TUI, app or another client | unread until you open it there |
+
+    This also covers btw sessions, which stayed unread before.
+
+13. **Idle compaction applies only to coordinators.** OpenCode 2.6 caps Claude models at 432k tokens, so they compact on their own near 367k, and Kimaki's 500k idle threshold for other sessions could no longer be reached. Coordinators still compact from 100k tokens when their channel goes idle. To keep the full 1M window for one Claude model, override its limit in your OpenCode config:
+
+    ```json
+    { "providers": { "anthropic": { "models": { "claude-opus-5-5": { "limit": { "context": 1000000 } } } } } }
+    ```
+
+14. **`/abort` stops all detached work.** It stops the thread's root, its subagents and side chats, cancels background jobs and shells, and drains completion notices before confirming. A late background result no longer restarts work after the stop. `kimaki session abort <btw-session-id>` does the same for that side chat only. Kimaki now requires OpenCode 2.5.0 or later for reliable Code Mode cancellation. If cleanup fails or takes over 30 seconds, Kimaki reports an incomplete stop.
+
+15. **The bot survives network drops and crashes.** A gateway handshake timeout no longer stops the bot with `Opening handshake has timed out`; it keeps reconnecting. When the bot crashes, the `kimaki` command starts it again after 1 second, waiting longer on repeated crashes, up to 60 seconds. A first start that fails (wrong flag, no credentials) still exits.
+
+16. **Fixed a message that got no answer** when you sent it while the agent waited for a question. Since OpenCode 2.6.5 dismissing a question also stops the run, which could drop the new message.
+
+17. **Fixed dropped events after a bot restart** (`dropping N events of thread ... (no project channel)`). Pending questions, permissions and the queue show again in running threads.
+
+18. **Requires `zod` 4.6.6 or newer** and resolves `ws` 8.23 in the lockfile, the first releases patched for two memory exhaustion advisories ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)). Kimaki was not reachable through either path. To refresh `ws` in an existing install, reinstall Kimaki.
+
 ## 1.13.0
 
 1. **`. btw` now answers in the same thread, as a reply. The old new-thread behavior is `. fork`.**

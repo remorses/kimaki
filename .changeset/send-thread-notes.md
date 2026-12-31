@@ -1,5 +1,4 @@
 ---
-'kimaki': minor
 'website': patch
 ---
 

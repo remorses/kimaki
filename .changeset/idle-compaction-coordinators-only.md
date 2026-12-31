@@ -1,5 +1,4 @@
 ---
-'kimaki': patch
 'website': patch
 ---
 
