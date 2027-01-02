@@ -16,6 +16,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "prepack": "tsx scripts/prune-dist.ts && tsc",
     "test": "vitest",
     "generate": "tsx scripts/generate-schema-sql.ts"
   },
