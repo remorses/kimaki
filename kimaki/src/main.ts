@@ -9,7 +9,7 @@ import * as errore from 'errore'
 import { createAgentUi } from './agent-ui.ts'
 import type { Analytics } from './analytics.ts'
 import { oc, type Bot, type WarmupTimers } from './bot.ts'
-import type { PromptSection } from './builtin-skills.ts'
+import { writeDisabledPrompt, type PromptSection } from './builtin-skills.ts'
 import { registerChannelSort, SORT_CHANNELS_DELAY_MS } from './channel-sort.ts'
 import { openDb } from './db.ts'
 import { createEffectsRunner } from './effects.ts'
@@ -201,6 +201,8 @@ export async function startBot(options: StartBotOptions): Promise<Error | BotHan
   cleanup.defer(() => opencode.stop())
   const shim = await installShim({ dataDir: options.dataDir, argv: options.kimakiArgv })
   if (shim instanceof Error) return shim
+  const disabledPrompt = await writeDisabledPrompt({ dataDir: options.dataDir, sections: options.disabledPrompt ?? [] })
+  if (disabledPrompt instanceof Error) return disabledPrompt
   // The features that non-interaction code reaches through bot.features.
   const agentUi = createAgentUi({ store, eventLoop, opencode })
   cleanup.defer(() => agentUi.stop())

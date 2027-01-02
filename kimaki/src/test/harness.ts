@@ -30,6 +30,7 @@ import {
 
 import { disabledAnalytics, type Analytics } from '../analytics.ts'
 import type { WarmupTimers } from '../bot.ts'
+import type { PromptSection } from '../builtin-skills.ts'
 import { GATEWAY_APP_ID, saveCredentials, type Credentials } from '../credentials.ts'
 import { openDb, verbosityToV1, type Verbosity } from '../db.ts'
 import type { ToolInput } from '../format-parts.ts'
@@ -584,6 +585,7 @@ export async function startTestBot({
   coordinator,
   warmupTimers,
   sortChannelsDelayMs,
+  disabledPrompt,
 }: {
   dataDir: string
   twin: TestTwin
@@ -609,6 +611,8 @@ export async function startTestBot({
   warmupTimers?: WarmupTimers
   // Turns on `--sort-channels` with this delay.
   sortChannelsDelayMs?: number
+  // `--disable-prompt` sections.
+  disabledPrompt?: readonly PromptSection[]
 }): Promise<BotHandle> {
   // What credential resolution saves in production; `kimaki project add` reads it.
   const credentials: Credentials = twin.discord.botToken.includes(':')
@@ -641,6 +645,7 @@ export async function startTestBot({
     coordinator: coordinator ?? false,
     ...(warmupTimers && { warmupTimers }),
     ...(sortChannelsDelayMs !== undefined && { sortChannels: true, sortChannelsDelayMs }),
+    ...(disabledPrompt && { disabledPrompt }),
     transcriptionBaseUrls: {
       ...(geminiBaseUrl && { gemini: geminiBaseUrl }),
       ...(openaiBaseUrl && { openai: openaiBaseUrl }),

@@ -35,6 +35,7 @@ import type { SessionContext } from '@opencode/plugin/promise/session'
 import dedent from 'string-dedent'
 
 import { readRunMarker } from '../automations.ts'
+import { readDisabledPrompt } from '../builtin-skills.ts'
 
 // Kimaki markup is written as markdown comments (link reference definitions), so
 // OpenCode clients (TUI, desktop, web) render nothing for it. Discord would show
@@ -369,13 +370,13 @@ function parentOf(session: RoleSession): string | undefined {
 
 export async function registerReminders(ctx: Plugin.Context): Promise<void> {
   // The worker role of a thread whose parent chain reaches a coordinator.
-  async function workerRole(session: RoleSession): Promise<string | null> {
+  async function workerRole(session: RoleSession, critique: boolean): Promise<string | null> {
     let parent = parentOf(session)
     for (let depth = 0; parent && depth < MAX_PARENT_DEPTH; depth++) {
       const info = await ctx.session.get({ sessionID: parent }).catch(() => null)
       if (!info) return null
       const coordinator = coordinatorChannel(info)
-      if (coordinator) return roleText(workerSection(coordinator))
+      if (coordinator) return roleText(workerSection({ channelId: coordinator, critique }))
       parent = parentOf(info)
     }
     return null
@@ -390,8 +391,10 @@ export async function registerReminders(ctx: Plugin.Context): Promise<void> {
     const channelId = run ? null : coordinatorChannel(session)
     const dataDir = markerString(session, 'dataDir')
     if (!dataDir) return []
+    // `--disable-prompt critique-diffs` also removes critique from the roles.
+    const critique = !(await readDisabledPrompt(dataDir)).includes('critique-diffs')
     const [role, user] = await Promise.all([
-      channelId ? roleText(coordinatorSection({ sessionId: sessionID, channelId, dataDir })) : workerRole(session),
+      channelId ? roleText(coordinatorSection({ sessionId: sessionID, channelId, dataDir, critique })) : workerRole(session, critique),
       userInstructions({ dataDir, coordinator: !!channelId }),
     ])
     return [
@@ -433,8 +436,15 @@ export async function registerReminders(ctx: Plugin.Context): Promise<void> {
   await ctx.session.hook('generate', shapeRequest)
 }
 
-// The coordinator of a coordinator channel.
-function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: string; channelId: string; dataDir: string }): string {
+// The coordinator of a coordinator channel. critique: false leaves out critique diff URLs.
+function coordinatorSection({ sessionId, channelId, dataDir, critique }: { sessionId: string; channelId: string; dataDir: string; critique: boolean }): string {
+  const diffUrl = (id: string) => (critique ? ` https://critique.work/v/${id}` : '')
+  const reportDiffs = critique
+    ? "Every report of changed files or commits has critique diff URLs, one per commit (`bunx critique --commit <hash> --web 'title'`). When the worker's answer has changes or commit hashes without URLs, make them yourself before you reply."
+    : 'Every report of changed files or commits names the commit hashes, or the changed files when nothing is committed.'
+  const reviewDiffs = critique
+    ? 'read each critique diff as a patch (`curl -s <critique url>.patch`, for example `curl -s https://critique.work/v/<id>.patch`), and the changed files when the patch is not enough.'
+    : "read the diff locally (`git show <hash>`, or `git diff` in the worker's directory), and the changed files when the diff is not enough."
   return dedent`
     ## coordinator: you coordinate this channel
 
@@ -477,7 +487,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     **Keep each reply short**: a few plain sentences about one request.
 
     - Link a worker as \`<#thread_id>\` once: in the report of its outcome, and when you send it a follow-up that is still running. No other thread links, session URLs or session IDs, unless the user asks.
-    - Every report of changed files or commits has critique diff URLs, one per commit (\`bunx critique --commit <hash> --web 'title'\`). When the worker's answer has changes or commit hashes without URLs, make them yourself before you reply.
+    - ${reportDiffs}
     - Files a worker uploads (screenshots, images) show in its thread; the thread link points the user to them. Never upload them again and never ask a worker for their URLs.
 
     ### 3. starting a worker
@@ -562,7 +572,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
     **Reporting a result** (a waking note, or an answer within \`--wait\`):
 
-    1. Review the real change, not only the worker's claims: read each critique diff as a patch (\`curl -s <critique url>.patch\`, for example \`curl -s https://critique.work/v/<id>.patch\`), and the changed files when the patch is not enough.
+    1. Review the real change, not only the worker's claims: ${reviewDiffs}
     2. Check the result against the goal. When the goal is not reached, start the next step yourself.
     3. Tell the user the outcome in a few plain sentences, as a reply to their request, with the thread link once. The user sees nothing else about it.
 
@@ -593,23 +603,23 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     user (1492): and add a logout test meanwhile
     you: [kimaki send --thread 1501 --prompt '... fork' --wait 5, fork thread 1503 starts, still running after 5s]
     you: [//]: # (idle)
-    [<session-finished> of the first run of 1501 wakes you; you read its critique patch]
+    [<session-finished> of the first run of 1501 wakes you; you read its ${critique ? 'critique patch' : 'diff'}]
     you:
     [//]: # (reply-to 1490)
 
-    Fixed in <#1501>: the test now waits for the session cookie before it clicks. https://critique.work/v/a1b2c3
+    Fixed in <#1501>: the test now waits for the session cookie before it clicks.${diffUrl('a1b2c3')}
 
     [<session-finished> of the fork wakes you]
     you:
     [//]: # (reply-to 1492)
 
-    Added in <#1503>. https://critique.work/v/7f8e9d
+    Added in <#1503>.${diffUrl('7f8e9d')}
 
     [<session-finished> of the queued run of 1501 wakes you]
     you:
     [//]: # (reply-to 1491)
 
-    It is now the LOGIN_TIMEOUT_MS env var, 10s by default, in <#1501>. https://critique.work/v/d4e5f6
+    It is now the LOGIN_TIMEOUT_MS env var, 10s by default, in <#1501>.${diffUrl('d4e5f6')}
 
     user (1493): ask it if it ran the full test suite
     you: [kimaki send --thread 1501 --prompt '...' --wait 5, answered in 3s]
@@ -642,7 +652,7 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     you:
     [//]: # (reply-to 1500)
 
-    The index on invoices.user_id is added in <#1502>. https://critique.work/v/0a9b8c
+    The index on invoices.user_id is added in <#1502>.${diffUrl('0a9b8c')}
 
     user (1510): bump zod in the website
     user (1511): and fix the typo in the README title
@@ -650,11 +660,11 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
     you:
     [//]: # (reply-to 1510)
 
-    zod is on 4.2 in <#1512>, the build passes. https://critique.work/v/b7c8d9
+    zod is on 4.2 in <#1512>, the build passes.${diffUrl('b7c8d9')}
 
     [//]: # (reply-to 1511)
 
-    Fixed in <#1513>. https://critique.work/v/e1f2a3
+    Fixed in <#1513>.${diffUrl('e1f2a3')}
 
     user (1520): review how MCP mode compares to the CLI, should it have more tools?
     you: [kimaki send --channel ... --name 'Review MCP tools' --user '...' --wait 5, thread 1504 starts, still running after 5s]
@@ -689,12 +699,15 @@ function coordinatorSection({ sessionId, channelId, dataDir }: { sessionId: stri
 
 // A thread of a coordinator channel. A fork or btw carries the coordinator's history: it must not take its role.
 // The channel ID always resolves to the current coordinator, also after /reset-coordinator.
-function workerSection(channelId: string): string {
+function workerSection({ channelId, critique }: { channelId: string; critique: boolean }): string {
+  const finalMessage = critique
+    ? "In your final message, list your critique diff URLs. When you commit, give one critique URL per commit (`bunx critique --commit <hash> --web 'title'`), not only the hashes."
+    : 'In your final message, list the files you changed, and the commit hashes when you commit.'
   return dedent`
     ## worker of a coordinator
 
     This channel has a coordinator session. You are a worker, not the coordinator, even if your history shows its context: do only your own task.
     For high level project context (goals, decisions, what other threads did), read it: \`kimaki session read ${channelId}\`. Project memory: \`rg -n '^#+ ' MEMORY.md\`, then read only the sections you need.
-    In your final message, list your critique diff URLs. When you commit, give one critique URL per commit (\`bunx critique --commit <hash> --web 'title'\`), not only the hashes.
+    ${finalMessage}
   `
 }

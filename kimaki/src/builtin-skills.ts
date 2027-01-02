@@ -9,6 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as errore from 'errore'
 
 import { ConfigError, FilesystemError } from './errors.ts'
 
@@ -84,6 +85,22 @@ export function parseDisabledPromptSections(values: readonly string[] | undefine
   const unknown = items.filter((item) => !isPromptSection(item))
   if (unknown.length > 0) return new ConfigError({ reason: `Unknown prompt section ${unknown.join(', ')}. Choose from: ${PROMPT_SECTIONS.join(', ')}` })
   return items.filter(isPromptSection)
+}
+
+// The bot writes its --disable-prompt sections here on every start. The plugin reads it on every
+// request, so its role reminders (plugin/coordinator.ts) follow a changed setting in existing sessions too.
+const DISABLED_PROMPT_FILE = 'disabled-prompt.json'
+
+export async function writeDisabledPrompt({ dataDir, sections }: { dataDir: string; sections: readonly PromptSection[] }): Promise<FilesystemError | void> {
+  const file = path.join(dataDir, DISABLED_PROMPT_FILE)
+  return fs.promises.writeFile(file, JSON.stringify(sections)).catch((cause) => new FilesystemError({ operation: `write ${file}`, cause }))
+}
+
+// Missing (a bot older than this file) or unreadable: nothing disabled.
+export async function readDisabledPrompt(dataDir: string): Promise<PromptSection[]> {
+  const text = await fs.promises.readFile(path.join(dataDir, DISABLED_PROMPT_FILE), 'utf8').catch(() => '')
+  const value: unknown = errore.try(() => JSON.parse(text))
+  return Array.isArray(value) ? value.filter((item): item is PromptSection => typeof item === 'string' && isPromptSection(item)) : []
 }
 
 // OpenCode hides a skill from the model and the skill tool when its permission is denied.

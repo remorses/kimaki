@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 
+import type { PromptSection } from './builtin-skills.ts'
 import type { BotHandle } from './main.ts'
 import { send } from './prompt.ts'
 import { readSessionMarkdown } from './session-events.ts'
@@ -960,4 +961,39 @@ test('the coordinator survives a bot restart; /reset-coordinator starts a fresh 
     Hello from the coordinator.
     -# *main ⋅ Ns ⋅ Nk ⋅ deterministic-v2*"
   `)
+})
+
+test('--disable-prompt critique-diffs removes critique from the coordinator and worker roles, also in existing sessions', async () => {
+  const { discord, channelId } = twin
+  const root = bot.store.getState().roots[channelId]!
+  const worker = (await discord.channel(channelId).getThreads()).find((candidate) => candidate.name === 'Worker task')
+  if (!worker) throw new Error('no Worker task thread')
+  const workerSession = bot.store.getState().roots[worker.id]!
+  const latestRoles = async () => [(await roleTexts(root)).at(-1)!, (await roleTexts(workerSession)).at(-1)!]
+  // A prompt in both sessions stores the role text the plugin expects now.
+  const promptBoth = async (marker: string) => {
+    const channelFooters = (await discord.channel(channelId).getMessages()).filter(isFooter).length
+    await discord.channel(channelId).user(TEST_USER_ID).sendMessage({ content: `Critique ${marker} hello-marker` })
+    await waitForFooter({ discord, threadId: channelId, count: channelFooters + 1 })
+    const threadFooters = (await discord.thread(worker.id).getMessages()).filter(isFooter).length
+    await discord.thread(worker.id).user(TEST_USER_ID).sendMessage({ content: `Critique ${marker} follow-up-marker` })
+    await waitForFooter({ discord, threadId: worker.id, count: threadFooters + 1 })
+  }
+  const restart = async (disabledPrompt: PromptSection[]) => {
+    await bot.stop()
+    bot = await startTestBot({ dataDir, twin, server, coordinator: true, disabledPrompt })
+  }
+  await promptBoth('enabled')
+  const enabled = await latestRoles()
+  expect(enabled.map((text) => text.includes('critique'))).toEqual([true, true])
+
+  await restart(['critique-diffs'])
+  await promptBoth('disabled')
+  const disabled = await latestRoles()
+  expect(disabled.map((text) => /critique/i.test(text))).toEqual([false, false])
+  expect(disabled[1]!.split('\n').at(-3)).toMatchInlineSnapshot(`"In your final message, list the files you changed, and the commit hashes when you commit."`)
+
+  await restart([])
+  await promptBoth('enabled-again')
+  expect(await latestRoles()).toEqual(enabled)
 })
