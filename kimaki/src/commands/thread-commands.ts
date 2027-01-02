@@ -407,7 +407,7 @@ export const threadRoutes: InteractionRoutes = {
       run: inThread(redoCommand),
     },
     diff: {
-      definition: new SlashCommandBuilder().setName('diff').setDescription('Show the git diff as a shareable URL'),
+      definition: new SlashCommandBuilder().setName('diff').setDescription('Upload the git diff to critique.work and show its URL'),
       run: diffCommand,
     },
     'context-usage': {

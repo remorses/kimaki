@@ -84,7 +84,7 @@ test('the bot registers exactly the static and catalog commands in the guild', a
       "/compact: Compact the session context by summarizing the history",
       "/context-usage: Show token usage, context window percentage and whether the session is working",
       "/cwd: Show or change this session working directory",
-      "/diff: Show the git diff as a shareable URL",
+      "/diff: Upload the git diff to critique.work and show its URL",
       "/fork: Fork the session from a past user message",
       "/fork-subagent: Fork a subagent task session into a new thread",
       "/goal-cmd: keep working until an objective is met [pause|resume|clear]",
